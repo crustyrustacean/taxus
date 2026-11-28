@@ -122,13 +122,11 @@ fn test_word_count_and_reading_time_in_section() {
 /// Test that word_count and reading_time are rendered in section output when template uses them.
 #[test]
 fn test_word_count_reading_time_rendered_in_section() {
-    use std::io::Write;
-
     let fixture_dir = Path::new("tests/fixtures/internal_links_site");
 
     // Create a temporary output directory
     let temp_dir = TempDir::new().expect("Failed to create temp dir");
-    let output_dir = temp_dir.path().to_path_buf();
+    let output_dir = temp_dir.path().join("dist");
 
     // Create a temporary templates directory with a modified section template
     let templates_dir = temp_dir.path().join("templates");
@@ -165,9 +163,7 @@ fn test_word_count_reading_time_rendered_in_section() {
 </section>
 {% endblock %}"#;
 
-    let mut file = std::fs::File::create(templates_dir.join("section.html"))
-        .expect("Failed to create section.html");
-    file.write_all(section_template.as_bytes())
+    std::fs::write(templates_dir.join("section.html"), section_template)
         .expect("Failed to write section.html");
 
     // Copy content directory
