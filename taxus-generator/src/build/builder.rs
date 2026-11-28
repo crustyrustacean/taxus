@@ -6,18 +6,23 @@
 //! sites. The stage list is documented on [`SiteBuilder::build`] and, with
 //! what each stage reads and produces, in the book's Architecture chapter.
 
+use crate::assets::AssetReport;
 use crate::build;
-use crate::build::pipeline::{self, alias::AliasPage};
+use crate::build::pipeline::{
+    self, ProcessedPage, RenderedPage, alias::AliasPage, feeds::GeneratedFeed,
+    sitemap::GeneratedSitemap, taxonomy::RenderedTaxonomy,
+};
 use crate::build::report::BuildReport;
 use crate::config::SiteConfig;
 use crate::error::{GeneratorError, Result};
 use crate::highlighting::{CodeHighlighter, LanguageRegistry};
 use crate::routes::RouteRegistry;
-use crate::templates::SiteContext;
+use crate::templates::{SiteContext, TeraRenderer};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+use taxus_domain::SiteTree;
 use tracing::{debug, info, info_span, warn};
 
 static NEXT_OUTPUT_TRANSACTION_ID: AtomicU64 = AtomicU64::new(0);
@@ -155,6 +160,44 @@ impl Drop for OutputTransaction {
         }
         self.restore_backup();
     }
+}
+
+/// Outputs of stages 1–3: route discovery, template/shortcode loading, and
+/// Markdown content processing.
+struct ParseOutputs {
+    tree: SiteTree,
+    templates: TeraRenderer,
+    processed: Vec<ProcessedPage>,
+    drafts_skipped: usize,
+}
+
+/// Outputs of stages 4–11: hero images, co-located assets, rendered pages,
+/// taxonomy pages, sitemap, and feeds.
+struct RenderOutputs {
+    colocated_assets: AssetReport,
+    rendered: Vec<RenderedPage>,
+    taxonomy_pages: Vec<RenderedTaxonomy>,
+    sitemap: GeneratedSitemap,
+    feeds: Vec<GeneratedFeed>,
+}
+
+/// Outputs of stages 12–15: processed static, style, and script assets after
+/// writing all generated artifacts.
+struct EmitOutputs {
+    assets: AssetReport,
+}
+
+fn collect_aliases(processed: &[ProcessedPage]) -> Vec<AliasPage> {
+    processed
+        .iter()
+        .flat_map(|p| {
+            let target_path = p.effective_url_path();
+            p.page
+                .aliases()
+                .iter()
+                .map(move |alias| AliasPage::new(alias.clone(), target_path.clone()))
+        })
+        .collect()
 }
 
 /// Builder for generating static sites.
@@ -307,6 +350,24 @@ impl SiteBuilder {
             "Building site"
         );
 
+        let mut parse = self.parse_phases()?;
+        let render = self.analyse_and_render(&mut parse)?;
+        let emit = self.emit_artifacts(&render, &parse)?;
+        let report = Self::assemble_report(output_dir, &parse, &render, emit, start.elapsed());
+
+        info!(
+            duration_ms = report.duration.as_millis() as u64,
+            pages = report.pages_rendered,
+            sections = report.sections_rendered,
+            "Build completed"
+        );
+
+        Ok(report)
+    }
+
+    /// Run stages 1–3: discover routes, load templates and shortcodes, and
+    /// process Markdown content.
+    fn parse_phases(&self) -> Result<ParseOutputs> {
         // Stage 1: Build the Site Tree; routes are derived from it. The tree
         // is immutable from here on — every later stage only queries it.
         let _routes_span = info_span!("discover_routes").entered();
@@ -341,15 +402,7 @@ impl SiteBuilder {
         }
         drop(_templates_span);
 
-        // create a code syntax highlighter
-        let mut highlighter = if self.config.highlight.enabled {
-            Some(CodeHighlighter::new(
-                LanguageRegistry::new(),
-                &self.config.highlight.class_prefix,
-            ))
-        } else {
-            None
-        };
+        let mut highlighter = self.code_highlighter();
 
         // Stage 3: Process content
         let _content_span = info_span!("process_content").entered();
@@ -374,14 +427,37 @@ impl SiteBuilder {
         );
         drop(_content_span);
 
+        Ok(ParseOutputs {
+            tree,
+            templates,
+            processed,
+            drafts_skipped,
+        })
+    }
+
+    fn code_highlighter(&self) -> Option<CodeHighlighter> {
+        self.config.highlight.enabled.then(|| {
+            CodeHighlighter::new(LanguageRegistry::new(), &self.config.highlight.class_prefix)
+        })
+    }
+
+    /// Run stages 4–11: process hero images and co-located assets, render
+    /// pages, auxiliary files (`robots.txt`, `404.html`), taxonomy pages,
+    /// `sitemap.xml`, and feeds.
+    fn analyse_and_render(&self, parse: &mut ParseOutputs) -> Result<RenderOutputs> {
+        let output_dir = &self.config.build.output_dir;
+
         // Stage 4: Process images
         let _images_span = info_span!("process_images").entered();
         info!("[4/15] Processing images...");
-        let mut processed = processed;
-        pipeline::process_images(&mut processed, &self.config, self.dry_run)?;
+        pipeline::process_images(&mut parse.processed, &self.config, self.dry_run)?;
 
         debug!(
-            hero_images = processed.iter().filter(|p| p.hero_image.is_some()).count(),
+            hero_images = parse
+                .processed
+                .iter()
+                .filter(|p| p.hero_image.is_some())
+                .count(),
             "Images processed"
         );
         drop(_images_span);
@@ -391,7 +467,7 @@ impl SiteBuilder {
         info!("[5/15] Copying co-located assets...");
         let colocated_assets = pipeline::copy_colocated_assets(
             &self.config.build.content_dir,
-            &output_dir,
+            output_dir,
             self.dry_run,
         )?;
 
@@ -404,41 +480,29 @@ impl SiteBuilder {
         // Stage 6: Render pages
         let _render_span = info_span!("render_pages").entered();
         info!("[6/15] Rendering pages...");
-        let site_context = SiteContext {
-            name: self.config.site.name.clone(),
-            base_url: self.config.site.base_url.clone(),
-            description: self.config.site.description.clone(),
-            author: self.config.site.author.clone(),
-        };
-
-        let rendered = pipeline::pages::render_pages(&processed, &tree, &templates, &site_context)?;
+        let site_context = self.site_context();
+        let rendered = pipeline::pages::render_pages(
+            &parse.processed,
+            &parse.tree,
+            &parse.templates,
+            &site_context,
+        )?;
         drop(_render_span);
 
         // Stage 7: Generate robots.txt
-        let _robots_span = info_span!("generate_robots").entered();
-        info!("[7/15] Generating robots.txt...");
-        let robots = pipeline::robots::generate_robots(&self.config)?;
-        if let Some(ref robots) = robots {
-            pipeline::robots::write_robots(robots, &output_dir, self.dry_run)?;
-        }
-        drop(_robots_span);
+        self.emit_robots()?;
 
         // Stage 8: Generate 404.html
-        let _404_span = info_span!("generate_404").entered();
-        info!("[8/15] Generating 404.html...");
-        if let Some(ref page_404) = pipeline::not_found::generate_404(&templates, &site_context)? {
-            pipeline::not_found::write_404(page_404, &output_dir, self.dry_run)?;
-        }
-        drop(_404_span);
+        self.emit_not_found(&parse.templates, &site_context)?;
 
         // Stage 9: Build and render taxonomy pages
         let _taxonomy_span = info_span!("render_taxonomy").entered();
         info!("[9/15] Building taxonomy pages...");
-        let taxonomy_map = pipeline::taxonomy::build_taxonomy_map(&tree);
+        let taxonomy_map = pipeline::taxonomy::build_taxonomy_map(&parse.tree);
         let taxonomy_pages = pipeline::taxonomy::render_taxonomy_pages(
-            &processed,
+            &parse.processed,
             &taxonomy_map,
-            &templates,
+            &parse.templates,
             &site_context,
         )?;
         debug!(
@@ -459,131 +523,187 @@ impl SiteBuilder {
         let sitemap = pipeline::sitemap::generate_sitemap(
             &rendered,
             &taxonomy_pages,
-            &processed,
+            &parse.processed,
             &self.config,
         )?;
         debug!(urls = sitemap.url_count, "Sitemap generated");
-        pipeline::sitemap::write_sitemap(&sitemap, &output_dir, self.dry_run)?;
+        pipeline::sitemap::write_sitemap(&sitemap, output_dir, self.dry_run)?;
         drop(_sitemap_span);
 
         // Stage 11: Generate feeds
         let _feeds_span = info_span!("generate_feeds").entered();
         info!("[11/15] Generating feeds...");
-        let feeds = build::pipeline::feeds::generate_feeds(&tree, &processed, &self.config)?;
+        let feeds =
+            build::pipeline::feeds::generate_feeds(&parse.tree, &parse.processed, &self.config)?;
         debug!(feeds = feeds.len(), "Feeds generated");
         drop(_feeds_span);
 
+        Ok(RenderOutputs {
+            colocated_assets,
+            rendered,
+            taxonomy_pages,
+            sitemap,
+            feeds,
+        })
+    }
+
+    fn site_context(&self) -> SiteContext {
+        SiteContext {
+            name: self.config.site.name.clone(),
+            base_url: self.config.site.base_url.clone(),
+            description: self.config.site.description.clone(),
+            author: self.config.site.author.clone(),
+        }
+    }
+
+    fn emit_robots(&self) -> Result<()> {
+        let _robots_span = info_span!("generate_robots").entered();
+        info!("[7/15] Generating robots.txt...");
+        if let Some(ref robots) = pipeline::robots::generate_robots(&self.config)? {
+            pipeline::robots::write_robots(robots, &self.config.build.output_dir, self.dry_run)?;
+        }
+        drop(_robots_span);
+        Ok(())
+    }
+
+    fn emit_not_found(&self, templates: &TeraRenderer, site_context: &SiteContext) -> Result<()> {
+        let _404_span = info_span!("generate_404").entered();
+        info!("[8/15] Generating 404.html...");
+        if let Some(ref page_404) = pipeline::not_found::generate_404(templates, site_context)? {
+            pipeline::not_found::write_404(page_404, &self.config.build.output_dir, self.dry_run)?;
+        }
+        drop(_404_span);
+        Ok(())
+    }
+
+    /// Run stages 12–15: process assets, emit search index and WASM client, and
+    /// write rendered site outputs.
+    fn emit_artifacts(&self, render: &RenderOutputs, parse: &ParseOutputs) -> Result<EmitOutputs> {
         // Stage 12: Process assets
         let _assets_span = info_span!("process_assets").entered();
         info!("[12/15] Processing assets...");
-        let mut assets = pipeline::process_assets(&self.config, &output_dir, self.dry_run)?;
+        let mut assets =
+            pipeline::process_assets(&self.config, &self.config.build.output_dir, self.dry_run)?;
 
         // Merge co-located assets report into main assets report
-        assets.merge(colocated_assets);
+        assets.merge(render.colocated_assets.clone());
 
         debug!(files_processed = assets.files_processed, "Assets processed");
         drop(_assets_span);
 
-        {
-            let _search_index_span = info_span!("generate_search").entered();
-            if self.config.build.search {
-                info!("[13/15] Generating search index...");
-                let search_index = build::pipeline::search::generate_search(&processed)?;
-                build::pipeline::search::write_search_index(
-                    &search_index,
-                    &output_dir,
-                    self.dry_run,
-                )?;
-            } else {
-                info!("[13/15] Skipping search index (build.search = false)");
-            }
-            drop(_search_index_span);
+        // Stage 13: Generate search index
+        self.emit_search_index(&parse.processed)?;
+
+        // Stage 14: Write WASM client
+        self.emit_wasm_client()?;
+
+        // Stage 15: Write output
+        self.write_site_outputs(render, &parse.processed)?;
+
+        Ok(EmitOutputs { assets })
+    }
+
+    fn emit_search_index(&self, processed: &[ProcessedPage]) -> Result<()> {
+        let _search_index_span = info_span!("generate_search").entered();
+        if self.config.build.search {
+            info!("[13/15] Generating search index...");
+            let search_index = build::pipeline::search::generate_search(processed)?;
+            build::pipeline::search::write_search_index(
+                &search_index,
+                &self.config.build.output_dir,
+                self.dry_run,
+            )?;
+        } else {
+            info!("[13/15] Skipping search index (build.search = false)");
+        }
+        drop(_search_index_span);
+        Ok(())
+    }
+
+    fn emit_wasm_client(&self) -> Result<()> {
+        let _wasm_span = info_span!("build_wasm").entered();
+        #[cfg(feature = "embedded-wasm")]
+        if self.config.build.islands {
+            info!("[14/15] Writing WASM client...");
+            let wasm_output = build::pipeline::wasm::build_wasm_client(
+                &self.config.build.output_dir,
+                self.dry_run,
+            )?;
+            info!("WASM client written ({} bytes)", wasm_output.wasm_size);
+        } else {
+            info!("[14/15] Skipping WASM client (build.islands = false)");
         }
 
-        {
-            let _wasm_span = info_span!("build_wasm").entered();
-            #[cfg(feature = "embedded-wasm")]
-            if self.config.build.islands {
-                info!("[14/15] Writing WASM client...");
-                let wasm_output =
-                    build::pipeline::wasm::build_wasm_client(&output_dir, self.dry_run)?;
-                info!("WASM client written ({} bytes)", wasm_output.wasm_size);
-            } else {
-                info!("[14/15] Skipping WASM client (build.islands = false)");
-            }
-
-            #[cfg(not(feature = "embedded-wasm"))]
-            if self.config.build.islands {
-                return Err(GeneratorError::Wasm(Box::new(
-                    crate::error::WasmError::BuildFailed(
-                        "this binary was built without embedded WASM support; disable `[build].islands` or rebuild with `--features embedded-wasm`".to_string(),
-                    ),
-                )));
-            } else {
-                info!("[14/15] Skipping WASM client (embedded-wasm feature disabled)");
-            }
-            drop(_wasm_span);
+        #[cfg(not(feature = "embedded-wasm"))]
+        if self.config.build.islands {
+            return Err(GeneratorError::Wasm(Box::new(
+                crate::error::WasmError::BuildFailed(
+                    "this binary was built without embedded WASM support; disable `[build].islands` or rebuild with `--features embedded-wasm`".to_string(),
+                ),
+            )));
+        } else {
+            info!("[14/15] Skipping WASM client (embedded-wasm feature disabled)");
         }
+        drop(_wasm_span);
+        Ok(())
+    }
 
-        // Stage 14: Write output
+    fn write_site_outputs(
+        &self,
+        render: &RenderOutputs,
+        processed: &[ProcessedPage],
+    ) -> Result<()> {
+        let output_dir = &self.config.build.output_dir;
+
+        // Stage 15: Write output
         let _write_span = info_span!("write_output").entered();
         info!("[15/15] Writing output...");
-        pipeline::write_output(&rendered, &output_dir, self.dry_run)?;
+        pipeline::write_output(&render.rendered, output_dir, self.dry_run)?;
 
         // Write taxonomy pages
-        if !taxonomy_pages.is_empty() {
-            pipeline::taxonomy::write_taxonomy_pages(&taxonomy_pages, &output_dir, self.dry_run)?;
+        if !render.taxonomy_pages.is_empty() {
+            pipeline::taxonomy::write_taxonomy_pages(
+                &render.taxonomy_pages,
+                output_dir,
+                self.dry_run,
+            )?;
         }
 
         // Write feeds
-        if !feeds.is_empty() {
-            build::pipeline::feeds::write_feeds(&feeds, &output_dir, self.dry_run)?;
+        if !render.feeds.is_empty() {
+            build::pipeline::feeds::write_feeds(&render.feeds, output_dir, self.dry_run)?;
         }
 
         // Collect and write aliases
-        let aliases: Vec<AliasPage> = processed
-            .iter()
-            .filter_map(|p| {
-                let target_path = p.effective_url_path();
-
-                if p.page.aliases().is_empty() {
-                    None
-                } else {
-                    Some(
-                        p.page
-                            .aliases()
-                            .iter()
-                            .map(move |alias| AliasPage::new(alias.clone(), target_path.clone())),
-                    )
-                }
-            })
-            .flatten()
-            .collect();
-
+        let aliases = collect_aliases(processed);
         if !aliases.is_empty() {
-            pipeline::alias::write_aliases(&aliases, &output_dir, self.dry_run)?;
+            pipeline::alias::write_aliases(&aliases, output_dir, self.dry_run)?;
             debug!(alias_count = aliases.len(), "Written alias redirects");
         }
 
         drop(_write_span);
+        Ok(())
+    }
 
-        // Build the report
+    fn assemble_report(
+        output_dir: PathBuf,
+        parse: &ParseOutputs,
+        render: &RenderOutputs,
+        emit: EmitOutputs,
+        duration: Duration,
+    ) -> BuildReport {
         let mut report = BuildReport::new(output_dir);
-        report.pages_rendered = rendered.iter().filter(|r| r.route.is_page()).count();
-        report.sections_rendered = rendered.iter().filter(|r| r.route.is_section()).count();
-        report.drafts_skipped = drafts_skipped;
-        report.sitemap_urls = sitemap.url_count;
-        report.assets = assets;
-        report.duration = start.elapsed();
-
-        info!(
-            duration_ms = report.duration.as_millis() as u64,
-            pages = report.pages_rendered,
-            sections = report.sections_rendered,
-            "Build completed"
-        );
-
-        Ok(report)
+        report.pages_rendered = render.rendered.iter().filter(|r| r.route.is_page()).count();
+        report.sections_rendered = render
+            .rendered
+            .iter()
+            .filter(|r| r.route.is_section())
+            .count();
+        report.drafts_skipped = parse.drafts_skipped;
+        report.sitemap_urls = render.sitemap.url_count;
+        report.assets = emit.assets;
+        report.duration = duration;
+        report
     }
 
     /// Clean the output directory.
@@ -606,6 +726,8 @@ mod tests {
         BuildConfig, FeedConfig, HighlightConfig, ImageConfig, MarkdownConfig, SiteMeta,
         TypeScriptConfig,
     };
+    use crate::content::{Frontmatter, Page};
+    use crate::routes::{RouteInfo, RouteKind};
     use std::path::PathBuf;
 
     fn test_config() -> SiteConfig {
@@ -681,5 +803,61 @@ mod tests {
 
         assert!(builder.dry_run);
         assert!(builder.include_drafts);
+    }
+
+    fn processed_page(url_path: &str, aliases: Vec<String>) -> ProcessedPage {
+        let route = RouteInfo::new(
+            url_path.to_string(),
+            PathBuf::from("posts/entry.md"),
+            PathBuf::from("posts/entry/index.html"),
+            RouteKind::Page,
+        )
+        .expect("valid test route");
+        let page = Page {
+            frontmatter: Frontmatter {
+                aliases,
+                ..Frontmatter::default()
+            },
+            raw_content: String::new(),
+        };
+        ProcessedPage {
+            route,
+            page,
+            html_content: String::new(),
+            toc: Vec::new(),
+            hero_image: None,
+        }
+    }
+
+    #[test]
+    fn test_collect_aliases_maps_entries_and_skips_empty_pages() {
+        let pages = vec![
+            processed_page("/posts/plain/", Vec::new()),
+            processed_page(
+                "/posts/renamed/",
+                vec!["/old-one".to_string(), "/old-two/".to_string()],
+            ),
+        ];
+
+        let aliases = collect_aliases(&pages);
+
+        assert_eq!(aliases.len(), 2);
+        assert_eq!(aliases[0].alias_path, "/old-one/");
+        assert_eq!(aliases[0].target_path, "/posts/renamed/");
+        assert_eq!(aliases[1].alias_path, "/old-two/");
+        assert_eq!(aliases[1].target_path, "/posts/renamed/");
+    }
+
+    #[test]
+    fn test_site_builder_dry_run_builds_no_islands_fixture() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/no_islands_site");
+        let report = SiteBuilder::from_dir(&fixture)
+            .expect("load no_islands_site config")
+            .dry_run(true)
+            .build()
+            .expect("dry-run build succeeds");
+
+        assert!(report.pages_rendered > 0);
+        assert!(report.sections_rendered > 0);
     }
 }
