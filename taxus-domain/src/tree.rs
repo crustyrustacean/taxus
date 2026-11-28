@@ -244,6 +244,19 @@ struct PendingSection {
     body: Option<String>,
 }
 
+impl PendingSection {
+    fn into_node(self) -> SectionNode {
+        SectionNode {
+            path: self.path,
+            content_file: self.content_file,
+            meta: self.meta,
+            body: self.body,
+            pages: Vec::new(),
+            subsections: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug)]
 struct PendingPage {
     path: NodePath,
@@ -362,7 +375,20 @@ impl SiteTreeBuilder {
     /// (all sections present), then sections attach deepest-first so a
     /// parent is always still available when its children come up.
     pub fn build(mut self) -> Result<SiteTree, TreeError> {
-        // Auto-create intermediate sections for every referenced parent.
+        self.ensure_intermediate_sections();
+
+        let SiteTreeBuilder { sections, pages } = self;
+        let mut sections: Vec<SectionNode> = sections
+            .into_iter()
+            .map(PendingSection::into_node)
+            .collect();
+
+        Self::attach_pages(&mut sections, pages);
+        let root = Self::assemble_section_hierarchy(sections)?;
+        Ok(SiteTree { root })
+    }
+
+    fn ensure_intermediate_sections(&mut self) {
         let mut parents: Vec<NodePath> = self
             .pages
             .iter()
@@ -385,22 +411,9 @@ impl SiteTreeBuilder {
                 }
             }
         }
+    }
 
-        let SiteTreeBuilder { sections, pages } = self;
-
-        let mut sections: Vec<SectionNode> = sections
-            .into_iter()
-            .map(|s| SectionNode {
-                path: s.path,
-                content_file: s.content_file,
-                meta: s.meta,
-                body: s.body,
-                pages: Vec::new(),
-                subsections: Vec::new(),
-            })
-            .collect();
-
-        // Attach pages to their (guaranteed-existing) parent sections.
+    fn attach_pages(sections: &mut [SectionNode], pages: Vec<PendingPage>) {
         for p in pages {
             let parent_path = p.path.parent().expect("non-root page has a parent");
             let parent = sections
@@ -414,14 +427,15 @@ impl SiteTreeBuilder {
                 body: p.body,
             });
         }
+    }
 
-        // Attach sections deepest-first; children sorted by slug.
+    fn assemble_section_hierarchy(
+        mut sections: Vec<SectionNode>,
+    ) -> Result<SectionNode, TreeError> {
         sections.sort_by_key(|s| s.path.segments().len());
         while sections.len() > 1 {
             let mut node = sections.pop().expect("non-empty");
-            node.pages.sort_by(|a, b| a.path.last().cmp(&b.path.last()));
-            node.subsections
-                .sort_by(|a, b| a.path.last().cmp(&b.path.last()));
+            Self::sort_section_children(&mut node);
             let parent_path = node.path.parent().expect("non-root section has a parent");
             let parent = sections
                 .iter_mut()
@@ -431,10 +445,14 @@ impl SiteTreeBuilder {
         }
 
         let mut root = sections.pop().ok_or(TreeError::RootReserved)?;
-        root.pages.sort_by(|a, b| a.path.last().cmp(&b.path.last()));
-        root.subsections
+        Self::sort_section_children(&mut root);
+        Ok(root)
+    }
+
+    fn sort_section_children(node: &mut SectionNode) {
+        node.pages.sort_by(|a, b| a.path.last().cmp(&b.path.last()));
+        node.subsections
             .sort_by(|a, b| a.path.last().cmp(&b.path.last()));
-        Ok(SiteTree { root })
     }
 }
 
