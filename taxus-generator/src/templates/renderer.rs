@@ -503,48 +503,45 @@ fn template_references(content: &str) -> Vec<String> {
 /// length), keeping every other index into the source intact.
 fn blank_non_source_regions(content: &str) -> String {
     let mut out = content.as_bytes().to_vec();
+    blank_tera_comments(content, &mut out);
+    blank_tera_raw_blocks(content, &mut out);
+    String::from_utf8(out).expect("blanking replaces bytes with spaces")
+}
 
-    // {# ... #} comments (an unterminated comment blanks to the end).
+/// Replace `{# ... #}` comment spans in `out` with ASCII spaces.
+fn blank_tera_comments(content: &str, out: &mut [u8]) {
+    // Unterminated comments blank through the end of the source.
     let mut i = 0;
     while let Some(rel) = content[i..].find("{#") {
         let start = i + rel;
         let end = content[start + 2..]
             .find("#}")
             .map_or(content.len(), |e| start + 2 + e + 2);
-        for b in &mut out[start..end] {
-            *b = b' ';
-        }
+        out[start..end].fill(b' ');
         if end >= content.len() {
             break;
         }
         i = end;
     }
+}
 
-    // {% raw %} ... {% endraw %} contents (the tags themselves survive).
+/// Replace `{% raw %} ... {% endraw %}` block bodies in `out` with spaces
+/// while keeping the tags themselves intact.
+fn blank_tera_raw_blocks(content: &str, out: &mut [u8]) {
     let mut i = 0;
     while let Some(rel) = content[i..].find("{% raw") {
         let start = i + rel;
         let Some(open_end) = content[start..].find("%}").map(|e| start + e + 2) else {
             break;
         };
-        let close = content[open_end..].find("{% endraw").map(|c| open_end + c);
-        match close {
-            Some(close) => {
-                for b in &mut out[open_end..close] {
-                    *b = b' ';
-                }
-                i = close + 1;
-            }
-            None => {
-                for b in &mut out[open_end..] {
-                    *b = b' ';
-                }
-                break;
-            }
-        }
+        let Some(rel_close) = content[open_end..].find("{% endraw") else {
+            out[open_end..].fill(b' ');
+            break;
+        };
+        let close = open_end + rel_close;
+        out[open_end..close].fill(b' ');
+        i = close + 1;
     }
-
-    String::from_utf8(out).expect("blanking replaces bytes with spaces")
 }
 
 /// Order templates so that each template appears after every template it
