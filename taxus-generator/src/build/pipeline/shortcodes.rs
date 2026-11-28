@@ -103,45 +103,64 @@ fn inline_open_len(s: &str) -> Option<usize> {
     }
 }
 
-/// If `s` starts at the position just after `{{ name(`, the total length
-/// through the closing `) }}` — quote-aware so `(`/`)` inside string
-/// arguments do not terminate the span early.
-fn inline_span_len(s: &str) -> Option<usize> {
+enum ScanStep<T> {
+    Continue,
+    Done(Option<T>),
+}
+
+/// Advance one byte (or escape pair) inside a quoted literal.
+fn step_quoted(bytes: &[u8], i: usize, quote: u8) -> (usize, Option<u8>) {
+    if bytes[i] == b'\\' && i + 1 < bytes.len() {
+        (i + 2, Some(quote))
+    } else if bytes[i] == quote {
+        (i + 1, None)
+    } else {
+        (i + 1, Some(quote))
+    }
+}
+
+/// Scan `s` tracking single/double quotes and `\` escapes, invoking
+/// `on_unquoted(i, bytes[i])` for non-quote bytes outside strings.
+fn scan_unquoted<T>(s: &str, mut on_unquoted: impl FnMut(usize, u8) -> ScanStep<T>) -> Option<T> {
     let bytes = s.as_bytes();
     let mut i = 0usize;
     let mut quote: Option<u8> = None;
 
     while i < bytes.len() {
-        match quote {
-            Some(q) => {
-                if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                    i += 2; // escaped char inside a string
-                } else if bytes[i] == q {
-                    quote = None;
-                    i += 1;
-                } else {
-                    i += 1;
-                }
+        if let Some(q) = quote {
+            (i, quote) = step_quoted(bytes, i, q);
+            continue;
+        }
+        match bytes[i] {
+            b'"' | b'\'' => {
+                quote = Some(bytes[i]);
+                i += 1;
             }
-            None => match bytes[i] {
-                b'"' | b'\'' => {
-                    quote = Some(bytes[i]);
-                    i += 1;
-                }
-                b')' => {
-                    // `)` then optional whitespace then `}}`
-                    let after = &s[i + 1..];
-                    let trimmed = after.trim_start();
-                    if trimmed.starts_with("}}") {
-                        return Some(i + 1 + (after.len() - trimmed.len()) + 2);
-                    }
-                    return None;
-                }
-                _ => i += 1,
+            byte => match on_unquoted(i, byte) {
+                ScanStep::Continue => i += 1,
+                ScanStep::Done(result) => return result,
             },
         }
     }
     None
+}
+
+/// If `s` starts at the position just after `{{ name(`, the total length
+/// through the closing `) }}` — quote-aware so `(`/`)` inside string
+/// arguments do not terminate the span early.
+fn inline_span_len(s: &str) -> Option<usize> {
+    scan_unquoted(s, |i, byte| {
+        if byte != b')' {
+            return ScanStep::Continue;
+        }
+        // `)` then optional whitespace then `}}`
+        let after = &s[i + 1..];
+        let trimmed = after.trim_start();
+        let span = trimmed
+            .starts_with("}}")
+            .then(|| i + 1 + (after.len() - trimmed.len()) + 2);
+        ScanStep::Done(span)
+    })
 }
 
 /// If `s` starts a block shortcode (`{{% name %}}`), the byte length of
@@ -183,43 +202,22 @@ fn block_open_len(s: &str) -> Option<usize> {
 /// closing paren) starting just after `(`; quote-aware so parens in
 /// string values do not close early.
 fn args_close_len(s: &str) -> Option<usize> {
-    let bytes = s.as_bytes();
-    let mut i = 0usize;
     let mut depth = 1usize;
-    let mut quote: Option<u8> = None;
-    while i < bytes.len() {
-        match quote {
-            Some(q) => {
-                if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                    i += 2;
-                } else if bytes[i] == q {
-                    quote = None;
-                    i += 1;
-                } else {
-                    i += 1;
-                }
-            }
-            None => match bytes[i] {
-                b'"' | b'\'' => {
-                    quote = Some(bytes[i]);
-                    i += 1;
-                }
-                b'(' => {
-                    depth += 1;
-                    i += 1;
-                }
-                b')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some(i + 1);
-                    }
-                    i += 1;
-                }
-                _ => i += 1,
-            },
+    scan_unquoted(s, |i, byte| match byte {
+        b'(' => {
+            depth += 1;
+            ScanStep::Continue
         }
-    }
-    None
+        b')' => {
+            depth -= 1;
+            if depth == 0 {
+                ScanStep::Done(Some(i + 1))
+            } else {
+                ScanStep::Continue
+            }
+        }
+        _ => ScanStep::Continue,
+    })
 }
 
 /// If `s` starts at the position just after a `{{% name %}}` opening,
@@ -526,6 +524,118 @@ pub fn expand_shortcodes(
     expand_shortcodes_in_page(content, source_file, renderer, None, "", "")
 }
 
+struct ShortcodePageContext<'a> {
+    source_file: &'a Path,
+    renderer: &'a ShortcodeRenderer,
+    page: Option<&'a Page>,
+    site_name: &'a str,
+    base_url: &'a str,
+}
+
+impl ShortcodePageContext<'_> {
+    fn require_known(&self, name: &str) -> Result<()> {
+        if self.renderer.knows(name) {
+            return Ok(());
+        }
+        Err(GeneratorError::UnknownShortcode {
+            file: self.source_file.display().to_string(),
+            name: name.to_string(),
+        })
+    }
+
+    fn try_expand_at(
+        &self,
+        slice: &str,
+        offset: usize,
+        code_ranges: &[std::ops::Range<usize>],
+    ) -> Result<Option<(String, usize)>> {
+        if let Some(expanded) = self.try_expand_inline(slice, offset, code_ranges)? {
+            return Ok(Some(expanded));
+        }
+        self.try_expand_block(slice, offset, code_ranges)
+    }
+
+    fn try_expand_inline(
+        &self,
+        slice: &str,
+        offset: usize,
+        code_ranges: &[std::ops::Range<usize>],
+    ) -> Result<Option<(String, usize)>> {
+        if !slice.starts_with("{{") {
+            return Ok(None);
+        }
+        let Some(open_end) = inline_open_len(slice) else {
+            return Ok(None);
+        };
+        let Some(total) = inline_span_len(&slice[open_end..]) else {
+            return Ok(None);
+        };
+        if in_ranges(code_ranges, offset) {
+            return Ok(None);
+        }
+        let name = slice[2..open_end - 1].trim();
+        self.require_known(name)?;
+        let arg_src = &slice[open_end..open_end + total - 2];
+        // Trim the closing `)` and whitespace up to `}}`.
+        let arg_src = arg_src.trim_end().strip_suffix(')').unwrap_or(arg_src);
+        let mut args = parse_args(arg_src, self.source_file)?;
+        let html = self.render_inline(name, &mut args)?;
+        Ok(Some((html, open_end + total)))
+    }
+
+    fn render_inline(&self, name: &str, args: &mut BTreeMap<String, Value>) -> Result<String> {
+        if RUST_BUILTINS.contains(&name) {
+            return render_rust_builtin(name, args, self.source_file);
+        }
+        if name == "image" {
+            rewrite_image_args(args);
+        }
+        self.renderer
+            .render(name, args, None, self.page, self.site_name, self.base_url)
+    }
+
+    fn try_expand_block(
+        &self,
+        slice: &str,
+        offset: usize,
+        code_ranges: &[std::ops::Range<usize>],
+    ) -> Result<Option<(String, usize)>> {
+        if !slice.starts_with("{{%") {
+            return Ok(None);
+        }
+        let Some(open_end) = block_open_len(slice) else {
+            return Ok(None);
+        };
+        let Some(total) = block_span_len(&slice[open_end..]) else {
+            return Ok(None);
+        };
+        if in_ranges(code_ranges, offset) {
+            return Ok(None);
+        }
+        let (name, args) = block_open_parts(&slice[..open_end])?;
+        self.require_known(&name)?;
+        // Body: from the end of the open tag to the start of the
+        // closing `{{% /name %}}`. `block_close_start` locates it.
+        // The body is Markdown (Hugo `{{% %}}` semantics): render it
+        // to HTML before the template wraps it. v1 limitation: no
+        // syntax highlighting inside shortcode bodies (the
+        // highlighter is not threaded here).
+        let close_start = block_close_start(&slice[open_end..])
+            .expect("block_span_len matched, so a close exists");
+        let body = &slice[open_end..open_end + close_start];
+        let rendered_body = crate::build::pipeline::markdown::markdown_to_html(body.trim(), None);
+        let html = self.renderer.render(
+            &name,
+            &args,
+            Some(&rendered_body),
+            self.page,
+            self.site_name,
+            self.base_url,
+        )?;
+        Ok(Some((html, open_end + total)))
+    }
+}
+
 /// [`expand_shortcodes`] with the page context (frontmatter) and site
 /// identity available to shortcode templates as `page` / `site_name` /
 /// `base_url`.
@@ -538,79 +648,23 @@ pub fn expand_shortcodes_in_page(
     base_url: &str,
 ) -> Result<String> {
     let code_ranges = code_block_ranges(content);
+    let ctx = ShortcodePageContext {
+        source_file,
+        renderer,
+        page,
+        site_name,
+        base_url,
+    };
     let bytes = content.as_bytes();
     let mut out = String::with_capacity(content.len());
     let mut i = 0usize;
 
     while i < content.len() {
-        // Inline: `{{ name(args) }}`
-        if bytes[i..].starts_with(b"{{")
-            && let Some(open_end) = inline_open_len(&content[i..])
-            && let Some(total) = inline_span_len(&content[i + open_end..])
-            && !in_ranges(&code_ranges, i)
-        {
-            let name = &content[i + 2..i + open_end - 1];
-            let name = name.trim();
-            if !renderer.knows(name) {
-                return Err(GeneratorError::UnknownShortcode {
-                    file: source_file.display().to_string(),
-                    name: name.to_string(),
-                });
-            }
-            let arg_src = &content[i + open_end..i + open_end + total - 2];
-            // Trim the closing `)` and whitespace up to `}}`.
-            let arg_src = arg_src.trim_end().strip_suffix(')').unwrap_or(arg_src);
-            let mut args = parse_args(arg_src, source_file)?;
-            let html = if RUST_BUILTINS.contains(&name) {
-                render_rust_builtin(name, &args, source_file)?
-            } else {
-                if name == "image" {
-                    rewrite_image_args(&mut args);
-                }
-                renderer.render(name, &args, None, page, site_name, base_url)?
-            };
+        if let Some((html, consumed)) = ctx.try_expand_at(&content[i..], i, &code_ranges)? {
             out.push_str(&html);
-            i += open_end + total;
+            i += consumed;
             continue;
         }
-
-        // Block: `{{% name %}}` or `{{% name(k=v) %}}` … `{{% /name %}}`
-        if bytes[i..].starts_with(b"{{%")
-            && let Some(open_end) = block_open_len(&content[i..])
-            && let Some(total) = block_span_len(&content[i + open_end..])
-            && !in_ranges(&code_ranges, i)
-        {
-            let (name, args) = block_open_parts(&content[i..i + open_end])?;
-            if !renderer.knows(&name) {
-                return Err(GeneratorError::UnknownShortcode {
-                    file: source_file.display().to_string(),
-                    name,
-                });
-            }
-            // Body: from the end of the open tag to the start of the
-            // closing `{{% /name %}}`. `block_close_start` locates it.
-            // The body is Markdown (Hugo `{{% %}}` semantics): render it
-            // to HTML before the template wraps it. v1 limitation: no
-            // syntax highlighting inside shortcode bodies (the
-            // highlighter is not threaded here).
-            let close_start = block_close_start(&content[i + open_end..])
-                .expect("block_span_len matched, so a close exists");
-            let body = &content[i + open_end..i + open_end + close_start];
-            let rendered_body =
-                crate::build::pipeline::markdown::markdown_to_html(body.trim(), None);
-            let html = renderer.render(
-                &name,
-                &args,
-                Some(&rendered_body),
-                page,
-                site_name,
-                base_url,
-            )?;
-            out.push_str(&html);
-            i += open_end + total;
-            continue;
-        }
-
         let step = utf8_step(bytes, i);
         out.push_str(&content[i..i + step]);
         i += step;
@@ -652,6 +706,54 @@ fn block_close_start(s: &str) -> Option<usize> {
     }
 }
 
+fn arg_render_error(msg: impl Into<String>) -> GeneratorError {
+    GeneratorError::Template(Box::new(crate::error::TemplateError::Render(msg.into())))
+}
+
+fn bad_arg_value(src: &str, msg: impl std::fmt::Display) -> GeneratorError {
+    arg_render_error(format!("shortcode args: {msg} in `{src}`"))
+}
+
+fn skip_arg_separators(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && matches!(bytes[i], b' ' | b',' | b'\n' | b'\t' | b'\r') {
+        i += 1;
+    }
+    i
+}
+
+fn skip_spaces(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && bytes[i] == b' ' {
+        i += 1;
+    }
+    i
+}
+
+fn parse_arg_key(src: &str, i: usize) -> Result<(String, usize)> {
+    let bytes = src.as_bytes();
+    let mut end = i;
+    while end < bytes.len()
+        && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'-')
+    {
+        end += 1;
+    }
+    if end == i {
+        return Err(arg_render_error(format!(
+            "shortcode args: expected a key at byte {i} in `{src}`"
+        )));
+    }
+    Ok((src[i..end].to_string(), end))
+}
+
+fn expect_arg_equals(bytes: &[u8], i: usize, key: &str) -> Result<usize> {
+    let i = skip_spaces(bytes, i);
+    if i >= bytes.len() || bytes[i] != b'=' {
+        return Err(arg_render_error(format!(
+            "shortcode args: expected `=` after `{key}`"
+        )));
+    }
+    Ok(skip_spaces(bytes, i + 1))
+}
+
 /// Parse `k="v", n=3, b=true` into a Tera value map.
 fn parse_args(src: &str, _source_file: &Path) -> Result<BTreeMap<String, Value>> {
     let mut args = BTreeMap::new();
@@ -659,51 +761,14 @@ fn parse_args(src: &str, _source_file: &Path) -> Result<BTreeMap<String, Value>>
     let mut i = 0usize;
 
     loop {
-        // skip whitespace and commas
-        while i < bytes.len()
-            && (bytes[i] == b' '
-                || bytes[i] == b','
-                || bytes[i] == b'\n'
-                || bytes[i] == b'\t'
-                || bytes[i] == b'\r')
-        {
-            i += 1;
-        }
+        i = skip_arg_separators(bytes, i);
         if i >= bytes.len() {
             break;
         }
-        // key
-        let key_start = i;
-        while i < bytes.len()
-            && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'-')
-        {
-            i += 1;
-        }
-        if i == key_start {
-            return Err(GeneratorError::Template(Box::new(
-                crate::error::TemplateError::Render(format!(
-                    "shortcode args: expected a key at byte {i} in `{src}`"
-                )),
-            )));
-        }
-        let key = src[key_start..i].to_string();
-        // `=`
-        while i < bytes.len() && bytes[i] == b' ' {
-            i += 1;
-        }
-        if i >= bytes.len() || bytes[i] != b'=' {
-            return Err(GeneratorError::Template(Box::new(
-                crate::error::TemplateError::Render(format!(
-                    "shortcode args: expected `=` after `{key}`"
-                )),
-            )));
-        }
-        i += 1;
-        while i < bytes.len() && bytes[i] == b' ' {
-            i += 1;
-        }
+        let (key, after_key) = parse_arg_key(src, i)?;
+        let val_start = expect_arg_equals(bytes, after_key, &key)?;
         // value: quoted string, number, or bool
-        let (value, next) = parse_value(src, i)?;
+        let (value, next) = parse_value(src, val_start)?;
         args.insert(key, value);
         i = next;
     }
@@ -713,87 +778,80 @@ fn parse_args(src: &str, _source_file: &Path) -> Result<BTreeMap<String, Value>>
 
 fn parse_value(src: &str, i: usize) -> Result<(Value, usize)> {
     let bytes = src.as_bytes();
-    let bad = |msg: String| -> GeneratorError {
-        GeneratorError::Template(Box::new(crate::error::TemplateError::Render(format!(
-            "shortcode args: {msg} in `{src}`"
-        ))))
-    };
     if i >= bytes.len() {
-        return Err(bad("expected a value".into()));
+        return Err(bad_arg_value(src, "expected a value"));
     }
     match bytes[i] {
-        b'"' | b'\'' => {
-            let quote = bytes[i];
-            let mut j = i + 1;
-            let mut val = String::new();
-            while j < bytes.len() {
-                match bytes[j] {
-                    b'\\' if j + 1 < bytes.len() => {
-                        val.push(bytes[j + 1] as char);
-                        j += 2;
-                    }
-                    c if c == quote => {
-                        return Ok((Value::String(val), j + 1));
-                    }
-                    _ => {
-                        // Multi-byte safety: advance a full scalar.
-                        let step = utf8_step(bytes, j);
-                        val.push_str(&src[j..j + step]);
-                        j += step;
-                    }
-                }
+        b'"' | b'\'' => parse_quoted_value(src, i),
+        b't' | b'f' => parse_bool_value(src, i),
+        c if c.is_ascii_digit() || c == b'-' || c == b'+' => parse_number_value(src, i),
+        other => Err(bad_arg_value(
+            src,
+            format!("unexpected character `{}` at byte {i}", other as char),
+        )),
+    }
+}
+
+fn parse_quoted_value(src: &str, i: usize) -> Result<(Value, usize)> {
+    let bytes = src.as_bytes();
+    let quote = bytes[i];
+    let mut j = i + 1;
+    let mut val = String::new();
+    while j < bytes.len() {
+        match bytes[j] {
+            b'\\' if j + 1 < bytes.len() => {
+                val.push(bytes[j + 1] as char);
+                j += 2;
             }
-            Err(bad("unterminated string".into()))
-        }
-        b't' | b'f' => {
-            if src[i..].starts_with("true") {
-                Ok((Value::Bool(true), i + 4))
-            } else if src[i..].starts_with("false") {
-                Ok((Value::Bool(false), i + 5))
-            } else {
-                Err(bad(format!("invalid literal at byte {i}")))
+            c if c == quote => return Ok((Value::String(val), j + 1)),
+            _ => {
+                // Multi-byte safety: advance a full scalar.
+                let step = utf8_step(bytes, j);
+                val.push_str(&src[j..j + step]);
+                j += step;
             }
         }
-        c if c.is_ascii_digit() || c == b'-' || c == b'+' => {
-            let start = i;
-            let mut j = i;
-            let mut is_float = false;
-            while j < bytes.len()
-                && (bytes[j].is_ascii_digit()
-                    || bytes[j] == b'.'
-                    || bytes[j] == b'-'
-                    || bytes[j] == b'+'
-                    || bytes[j] == b'e'
-                    || bytes[j] == b'E')
-            {
-                if bytes[j] == b'.' {
-                    is_float = true;
-                }
-                j += 1;
-            }
-            let text = &src[start..j];
-            if is_float {
-                text.parse::<f64>()
-                    .map(|f| {
-                        (
-                            Value::Number(
-                                serde_json::Number::from_f64(f)
-                                    .unwrap_or_else(|| serde_json::Number::from(0)),
-                            ),
-                            j,
-                        )
-                    })
-                    .map_err(|_| bad(format!("invalid number `{text}`")))
-            } else {
-                text.parse::<i64>()
-                    .map(|n| (Value::from(n), j))
-                    .map_err(|_| bad(format!("invalid number `{text}`")))
-            }
-        }
-        other => Err(bad(format!(
-            "unexpected character `{}` at byte {i}",
-            other as char
-        ))),
+    }
+    Err(bad_arg_value(src, "unterminated string"))
+}
+
+fn parse_bool_value(src: &str, i: usize) -> Result<(Value, usize)> {
+    if src[i..].starts_with("true") {
+        Ok((Value::Bool(true), i + 4))
+    } else if src[i..].starts_with("false") {
+        Ok((Value::Bool(false), i + 5))
+    } else {
+        Err(bad_arg_value(src, format!("invalid literal at byte {i}")))
+    }
+}
+
+fn is_number_char(b: u8) -> bool {
+    b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'+' | b'e' | b'E')
+}
+
+fn parse_number_value(src: &str, i: usize) -> Result<(Value, usize)> {
+    let bytes = src.as_bytes();
+    let mut j = i;
+    while j < bytes.len() && is_number_char(bytes[j]) {
+        j += 1;
+    }
+    let text = &src[i..j];
+    if text.contains('.') {
+        text.parse::<f64>()
+            .map(|f| {
+                (
+                    Value::Number(
+                        serde_json::Number::from_f64(f)
+                            .unwrap_or_else(|| serde_json::Number::from(0)),
+                    ),
+                    j,
+                )
+            })
+            .map_err(|_| bad_arg_value(src, format!("invalid number `{text}`")))
+    } else {
+        text.parse::<i64>()
+            .map(|n| (Value::from(n), j))
+            .map_err(|_| bad_arg_value(src, format!("invalid number `{text}`")))
     }
 }
 
