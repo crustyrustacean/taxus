@@ -207,73 +207,7 @@ impl RouteDiscovery {
         // files without the domain error carrying storage paths.
         let mut claimed: HashMap<NodePath, PathBuf> = HashMap::new();
         for relative in files {
-            let file_name = relative
-                .file_name()
-                .and_then(|n| n.to_str())
-                .ok_or_else(|| {
-                    RouteError::InvalidPath(format!("Invalid file name: {}", relative.display()))
-                })?;
-            let content = source.load(&relative)?;
-            let page = Page::from_str(&content, &relative.to_string_lossy())?;
-            let storage_parent = relative.parent().unwrap_or(Path::new(""));
-            let (parent, flattened_by) = self.membership_parent(storage_parent);
-            let parent_path = Self::parent_to_node_path(&parent)?;
-
-            if file_name == "_index.md" {
-                if let Some(pattern) = flattened_by {
-                    return Err(RouteError::InvalidPath(format!(
-                        "{} is inside a flattened directory (pattern \"{}\"); \
-                         flattened directories cannot have an _index.md",
-                        display_path(&relative),
-                        pattern.as_str()
-                    ))
-                    .into());
-                }
-                if parent_path.is_root() {
-                    debug!(path = "/", kind = "section", "Discovered node");
-                    builder = builder.root(
-                        Some(relative.clone()),
-                        page.frontmatter,
-                        Some(page.raw_content),
-                    );
-                } else {
-                    debug!(path = %parent_path, kind = "section", "Discovered node");
-                    builder
-                        .add_section(
-                            &parent_path,
-                            Some(relative.clone()),
-                            page.frontmatter,
-                            Some(page.raw_content),
-                        )
-                        .map_err(|e| {
-                            Self::map_tree_error(
-                                e,
-                                &parent_path,
-                                Some((claimed.get(&parent_path), &relative)),
-                            )
-                        })?;
-                    claimed.insert(parent_path, relative);
-                }
-            } else {
-                let stem = file_name.strip_suffix(".md").ok_or_else(|| {
-                    RouteError::InvalidPath(format!("Not a markdown file: {}", file_name))
-                })?;
-                let slug = match &page.frontmatter.slug {
-                    Some(custom) => Slug::new(custom).map_err(|e| {
-                        RouteError::InvalidPath(format!("{}: {e}", relative.display()))
-                    })?,
-                    None => Slug::new(&slugify_segment(split_date_prefix(stem).0))
-                        .expect("slugify_segment output is a valid segment"),
-                };
-                let path = parent_path.join(&slug);
-                debug!(path = %path, kind = "page", "Discovered node");
-                builder
-                    .add_page(&path, relative.clone(), page.frontmatter, page.raw_content)
-                    .map_err(|e| {
-                        Self::map_tree_error(e, &path, Some((claimed.get(&path), &relative)))
-                    })?;
-                claimed.insert(path, relative);
-            }
+            builder = self.register_source_file(source, builder, &mut claimed, relative)?;
         }
 
         let tree = builder
@@ -281,6 +215,121 @@ impl RouteDiscovery {
             .map_err(|e| Self::map_tree_error(e, &NodePath::root(), None))?;
         info!(page_count = tree.iter_pages().count(), "Site tree built");
         Ok(tree)
+    }
+
+    fn register_source_file<S: ContentSource>(
+        &self,
+        source: &S,
+        mut builder: SiteTreeBuilder,
+        claimed: &mut HashMap<NodePath, PathBuf>,
+        relative: PathBuf,
+    ) -> crate::error::Result<SiteTreeBuilder> {
+        let file_name = Self::source_file_name(&relative)?;
+        let content = source.load(&relative)?;
+        let page = Page::from_str(&content, &relative.to_string_lossy())?;
+        let storage_parent = relative.parent().unwrap_or(Path::new(""));
+        let (parent, flattened_by) = self.membership_parent(storage_parent);
+        let parent_path = Self::parent_to_node_path(&parent)?;
+
+        if file_name == "_index.md" {
+            return Self::register_section_node(
+                builder,
+                claimed,
+                relative,
+                parent_path,
+                flattened_by,
+                page,
+            );
+        }
+
+        let stem = file_name.strip_suffix(".md").ok_or_else(|| {
+            RouteError::InvalidPath(format!("Not a markdown file: {}", file_name))
+        })?;
+        let slug = Self::resolve_page_slug(&relative, stem, page.frontmatter.slug.as_deref())?;
+        Self::register_page_node(&mut builder, claimed, relative, &parent_path, &slug, page)?;
+        Ok(builder)
+    }
+
+    fn source_file_name(relative: &Path) -> crate::error::Result<&str> {
+        relative
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| {
+                RouteError::InvalidPath(format!("Invalid file name: {}", relative.display())).into()
+            })
+    }
+
+    fn register_section_node(
+        builder: SiteTreeBuilder,
+        claimed: &mut HashMap<NodePath, PathBuf>,
+        relative: PathBuf,
+        parent_path: NodePath,
+        flattened_by: Option<&FlattenPattern>,
+        page: Page,
+    ) -> crate::error::Result<SiteTreeBuilder> {
+        if let Some(pattern) = flattened_by {
+            return Err(RouteError::InvalidPath(format!(
+                "{} is inside a flattened directory (pattern \"{}\"); \
+                 flattened directories cannot have an _index.md",
+                display_path(&relative),
+                pattern.as_str()
+            ))
+            .into());
+        }
+        if parent_path.is_root() {
+            debug!(path = "/", kind = "section", "Discovered node");
+            return Ok(builder.root(Some(relative), page.frontmatter, Some(page.raw_content)));
+        }
+
+        debug!(path = %parent_path, kind = "section", "Discovered node");
+        let mut builder = builder;
+        builder
+            .add_section(
+                &parent_path,
+                Some(relative.clone()),
+                page.frontmatter,
+                Some(page.raw_content),
+            )
+            .map_err(|e| {
+                Self::map_tree_error(
+                    e,
+                    &parent_path,
+                    Some((claimed.get(&parent_path), &relative)),
+                )
+            })?;
+        claimed.insert(parent_path, relative);
+        Ok(builder)
+    }
+
+    fn register_page_node(
+        builder: &mut SiteTreeBuilder,
+        claimed: &mut HashMap<NodePath, PathBuf>,
+        relative: PathBuf,
+        parent_path: &NodePath,
+        slug: &Slug,
+        page: Page,
+    ) -> crate::error::Result<()> {
+        let path = parent_path.join(slug);
+        debug!(path = %path, kind = "page", "Discovered node");
+        builder
+            .add_page(&path, relative.clone(), page.frontmatter, page.raw_content)
+            .map_err(|e| Self::map_tree_error(e, &path, Some((claimed.get(&path), &relative))))?;
+        claimed.insert(path, relative);
+        Ok(())
+    }
+
+    fn resolve_page_slug(
+        relative: &Path,
+        stem: &str,
+        custom_slug: Option<&str>,
+    ) -> crate::error::Result<Slug> {
+        match custom_slug {
+            Some(custom) => Slug::new(custom).map_err(|e| {
+                RouteError::InvalidPath(format!("{}: {e}", relative.display())).into()
+            }),
+            None => Ok(Slug::new(&slugify_segment(split_date_prefix(stem).0))
+                .expect("slugify_segment output is a valid segment")),
+        }
     }
 
     /// The membership parent of a file whose storage parent directory is
