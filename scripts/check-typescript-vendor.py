@@ -12,10 +12,20 @@ import hashlib
 import sys
 import tarfile
 from pathlib import Path
+from typing import NoReturn
 
 VERSION = "7.0.2"
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE_CONFIG = ROOT / "dist-workspace.toml"
+
+DIST_TARGETS = (
+    "aarch64-apple-darwin",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-pc-windows-msvc",
+    "x86_64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+)
 
 ARCHIVES = {
     "darwin-arm64": (
@@ -51,7 +61,7 @@ ARCHIVES = {
 }
 
 
-def fail(message: str) -> None:
+def fail(message: str) -> NoReturn:
     print(f"error: {message}", file=sys.stderr)
     raise SystemExit(1)
 
@@ -64,48 +74,56 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def main() -> None:
-    dist_config = WORKSPACE_CONFIG.read_text()
+def verify_dist_workspace(config_path: Path) -> None:
+    """Verify release configuration enables the TypeScript feature and all dist targets."""
+    dist_config = config_path.read_text()
     if 'features = ["typescript"]' not in dist_config:
         fail("dist-workspace.toml does not enable the TypeScript feature for releases")
-    for target in (
-        "aarch64-apple-darwin",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-pc-windows-msvc",
-        "x86_64-apple-darwin",
-        "x86_64-unknown-linux-gnu",
-        "x86_64-pc-windows-msvc",
-    ):
+    for target in DIST_TARGETS:
         if target not in dist_config:
             fail(f"dist-workspace.toml does not publish {target}")
+
+
+def read_archive_members(target: str, archive: Path) -> set[str]:
+    """Return member names contained in a vendored TypeScript tarball."""
+    try:
+        with tarfile.open(archive, "r:gz") as tar:
+            return {member.name for member in tar.getmembers()}
+    except tarfile.TarError as error:
+        fail(f"{target}: cannot read {archive}: {error}")
+
+
+def verify_target_archive(
+    target: str,
+    filename: str,
+    expected_hash: str,
+    compiler: str,
+) -> None:
+    """Verify hash pinning and required compiler/library files for one target archive."""
+    package = ROOT / f"taxus-typescript-{target}"
+    archive = package / "vendor" / filename
+    rust_source = package / "src" / "lib.rs"
+    if not archive.is_file():
+        fail(f"{target}: missing {archive}")
+
+    actual_hash = sha256(archive)
+    if actual_hash != expected_hash:
+        fail(f"{target}: SHA-256 {actual_hash} does not match {expected_hash}")
+    if f'"{expected_hash}"' not in rust_source.read_text():
+        fail(f"{target}: SHA-256 is not pinned in {rust_source}")
+
+    names = read_archive_members(target, archive)
+    for required in (compiler, "package/lib/lib.d.ts", "package/lib/lib.dom.d.ts"):
+        if required not in names:
+            fail(f"{target}: archive does not contain {required}")
+
+    print(f"ok: {target} {filename} ({actual_hash})")
+
+
+def main() -> None:
+    verify_dist_workspace(WORKSPACE_CONFIG)
     for target, (filename, expected_hash, compiler) in ARCHIVES.items():
-        package = ROOT / f"taxus-typescript-{target}"
-        archive = package / "vendor" / filename
-        rust_source = package / "src" / "lib.rs"
-        if not archive.is_file():
-            fail(f"{target}: missing {archive}")
-
-        actual_hash = sha256(archive)
-        if actual_hash != expected_hash:
-            fail(f"{target}: SHA-256 {actual_hash} does not match {expected_hash}")
-        if f'"{expected_hash}"' not in rust_source.read_text():
-            fail(f"{target}: SHA-256 is not pinned in {rust_source}")
-
-        try:
-            with tarfile.open(archive, "r:gz") as tar:
-                names = {member.name for member in tar.getmembers()}
-        except tarfile.TarError as error:
-            fail(f"{target}: cannot read {archive}: {error}")
-
-        if compiler not in names:
-            fail(f"{target}: archive does not contain {compiler}")
-        if "package/lib/lib.d.ts" not in names:
-            fail(f"{target}: archive does not contain package/lib/lib.d.ts")
-        if "package/lib/lib.dom.d.ts" not in names:
-            fail(f"{target}: archive does not contain package/lib/lib.dom.d.ts")
-
-        print(f"ok: {target} {filename} ({actual_hash})")
-
+        verify_target_archive(target, filename, expected_hash, compiler)
     print(f"all TypeScript {VERSION} compiler archives are valid")
 
 

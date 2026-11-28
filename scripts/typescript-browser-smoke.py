@@ -57,7 +57,18 @@ class Marionette:
         self.socket.close()
 
 
-def main() -> None:
+SMOKE_CHECK_SCRIPT = """
+    return {
+      marker: document.documentElement.dataset.typescriptSmoke,
+      module: Boolean(document.querySelector(
+        'script[type="module"][src="/static/ts/main.js"]'
+      )),
+    };
+"""
+
+
+def parse_smoke_url() -> str:
+    """Parse and validate the required --url argument."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", required=True)
     args = parser.parse_args()
@@ -65,7 +76,49 @@ def main() -> None:
     parsed = urlparse(args.url)
     if parsed.scheme not in {"http", "https"}:
         raise SystemExit("--url must be an http(s) URL")
+    return args.url
 
+
+def connect_marionette(log, log_path: Path) -> Marionette:
+    """Poll until headless Firefox accepts a Marionette connection or timeout expires."""
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        try:
+            return Marionette()
+        except (ConnectionRefusedError, ConnectionResetError, TimeoutError, OSError):
+            time.sleep(0.25)
+
+    log.flush()
+    details = log_path.read_text(errors="replace")[-2000:]
+    raise SystemExit("Firefox did not open its Marionette endpoint.\n" + details)
+
+
+def verify_smoke_page(driver: Marionette, url: str) -> None:
+    """Navigate to url in Firefox and assert the TypeScript module executed."""
+    driver.command("WebDriver:NewSession", {"capabilities": {"alwaysMatch": {}}})
+    driver.command("WebDriver:Navigate", {"url": url})
+    result = driver.command(
+        "WebDriver:ExecuteScript",
+        {"script": SMOKE_CHECK_SCRIPT, "args": []},
+    )["value"]
+    if result != {"marker": "passed", "module": True}:
+        raise SystemExit(f"unexpected browser result: {result!r}")
+    print("TypeScript browser smoke test passed")
+
+
+def close_driver(driver: Marionette | None) -> None:
+    """End the WebDriver session if open and close the Marionette socket."""
+    if driver is None:
+        return
+    try:
+        driver.command("WebDriver:DeleteSession", {})
+    except (OSError, RuntimeError):
+        pass
+    driver.close()
+
+
+def main() -> None:
+    url = parse_smoke_url()
     firefox = shutil.which("firefox")
     if firefox is None:
         raise SystemExit("Firefox is required for the TypeScript browser smoke test")
@@ -86,47 +139,12 @@ def main() -> None:
             stdout=log,
             stderr=subprocess.STDOUT,
         )
-        driver = None
+        driver: Marionette | None = None
         try:
-            deadline = time.monotonic() + 60
-            while driver is None and time.monotonic() < deadline:
-                try:
-                    driver = Marionette()
-                except (ConnectionRefusedError, ConnectionResetError, TimeoutError, OSError):
-                    time.sleep(0.25)
-            if driver is None:
-                log.flush()
-                details = log_path.read_text(errors="replace")[-2000:]
-                raise SystemExit(
-                    "Firefox did not open its Marionette endpoint.\n" + details
-                )
-
-            driver.command("WebDriver:NewSession", {"capabilities": {"alwaysMatch": {}}})
-            driver.command("WebDriver:Navigate", {"url": args.url})
-            result = driver.command(
-                "WebDriver:ExecuteScript",
-                {
-                    "script": """
-                        return {
-                          marker: document.documentElement.dataset.typescriptSmoke,
-                          module: Boolean(document.querySelector(
-                            'script[type="module"][src="/static/ts/main.js"]'
-                          )),
-                        };
-                    """,
-                    "args": [],
-                },
-            )["value"]
-            if result != {"marker": "passed", "module": True}:
-                raise SystemExit(f"unexpected browser result: {result!r}")
-            print("TypeScript browser smoke test passed")
+            driver = connect_marionette(log, log_path)
+            verify_smoke_page(driver, url)
         finally:
-            if driver is not None:
-                try:
-                    driver.command("WebDriver:DeleteSession", {})
-                except (OSError, RuntimeError):
-                    pass
-                driver.close()
+            close_driver(driver)
             process.terminate()
             process.wait(timeout=10)
             log.close()
