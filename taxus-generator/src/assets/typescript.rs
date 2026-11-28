@@ -37,88 +37,110 @@ impl TypeScriptProcessor {
         // (`get-taxus-org/get-taxus-org/tsconfig.json`).
         let site_root = absolute_path(site_dir)?;
         let output_root = absolute_path(output_dir)?;
-        let project = site_root.join("tsconfig.json");
-        if !project.is_file() {
-            return Err(AssetError::TypeScript(format!(
-                "TypeScript is enabled but config file is missing: {}",
-                project.display()
-            )));
-        }
-
-        let compiler = match &config.compiler {
-            Some(path) if path.is_absolute() || path.components().count() > 1 => {
-                resolve_site_path(&site_root, path)
-            }
-            Some(path) => path.clone(),
-            None => bundled_compiler()?,
-        };
-
-        let mut command = Command::new(&compiler);
-        command
-            .current_dir(&site_root)
-            .arg("--pretty")
-            .arg("false")
-            .arg("--project")
-            .arg(&project);
+        let project = resolve_tsconfig(&site_root)?;
+        let compiler = resolve_compiler(config, &site_root)?;
 
         if dry_run {
-            command
-                .arg("--noEmit")
-                .arg("--rootDir")
-                .arg(site_root.join("scripts"));
-            info!(compiler = %compiler.display(), project = %project.display(), "Type-checking TypeScript");
-            let status = command.status().map_err(|error| {
-                AssetError::TypeScript(format!(
-                    "could not execute compiler {}: {error}",
-                    compiler.display()
-                ))
-            })?;
-            if !status.success() {
-                return Err(AssetError::TypeScript(format!(
-                    "compiler exited with {status} (project {})",
-                    project.display()
-                )));
-            }
-            return Ok(0);
+            typecheck_only(&compiler, &site_root, &project)
+        } else {
+            compile_and_emit(&compiler, &site_root, &output_root, &project)
         }
-
-        let js_output = output_root.join("static/ts");
-        let root_dir = site_root.join("scripts");
-        let staging = make_staging_dir(&js_output)?;
-        command
-            // Override tsconfig's noEmit setting: a normal build must emit,
-            // but only after checking has succeeded.
-            .arg("--noEmit")
-            .arg("false")
-            .arg("--noEmitOnError")
-            .arg("--rootDir")
-            .arg(&root_dir)
-            .arg("--outDir")
-            .arg(&staging);
-
-        info!(compiler = %compiler.display(), project = %project.display(), "Checking and compiling TypeScript");
-        let status = match command.status() {
-            Ok(status) => status,
-            Err(error) => {
-                let _ = fs::remove_dir_all(&staging);
-                return Err(AssetError::TypeScript(format!(
-                    "could not execute compiler {}: {error}",
-                    compiler.display()
-                )));
-            }
-        };
-        if !status.success() {
-            let _ = fs::remove_dir_all(&staging);
-            return Err(AssetError::TypeScript(format!(
-                "compiler exited with {status} (project {})",
-                project.display()
-            )));
-        }
-
-        let emitted = count_files(&staging);
-        replace_compiled_output(&staging, &js_output)?;
-        Ok(emitted)
     }
+}
+
+fn resolve_tsconfig(site_root: &Path) -> Result<PathBuf, AssetError> {
+    let project = site_root.join("tsconfig.json");
+    if !project.is_file() {
+        return Err(AssetError::TypeScript(format!(
+            "TypeScript is enabled but config file is missing: {}",
+            project.display()
+        )));
+    }
+    Ok(project)
+}
+
+fn resolve_compiler(config: &TypeScriptConfig, site_root: &Path) -> Result<PathBuf, AssetError> {
+    match &config.compiler {
+        Some(path) if path.is_absolute() || path.components().count() > 1 => {
+            Ok(resolve_site_path(site_root, path))
+        }
+        Some(path) => Ok(path.clone()),
+        None => bundled_compiler(),
+    }
+}
+
+fn base_compiler_command(compiler: &Path, site_root: &Path, project: &Path) -> Command {
+    let mut command = Command::new(compiler);
+    command
+        .current_dir(site_root)
+        .arg("--pretty")
+        .arg("false")
+        .arg("--project")
+        .arg(project);
+    command
+}
+
+fn run_compiler_command(
+    command: &mut Command,
+    compiler: &Path,
+    project: &Path,
+) -> Result<(), AssetError> {
+    let status = command.status().map_err(|error| {
+        AssetError::TypeScript(format!(
+            "could not execute compiler {}: {error}",
+            compiler.display()
+        ))
+    })?;
+    if !status.success() {
+        return Err(AssetError::TypeScript(format!(
+            "compiler exited with {status} (project {})",
+            project.display()
+        )));
+    }
+    Ok(())
+}
+
+fn typecheck_only(compiler: &Path, site_root: &Path, project: &Path) -> Result<usize, AssetError> {
+    let mut command = base_compiler_command(compiler, site_root, project);
+    command
+        .arg("--noEmit")
+        .arg("--rootDir")
+        .arg(site_root.join("scripts"));
+    info!(compiler = %compiler.display(), project = %project.display(), "Type-checking TypeScript");
+    run_compiler_command(&mut command, compiler, project)?;
+    Ok(0)
+}
+
+fn compile_and_emit(
+    compiler: &Path,
+    site_root: &Path,
+    output_root: &Path,
+    project: &Path,
+) -> Result<usize, AssetError> {
+    let js_output = output_root.join("static/ts");
+    let root_dir = site_root.join("scripts");
+    let staging = make_staging_dir(&js_output)?;
+    let mut command = base_compiler_command(compiler, site_root, project);
+    command
+        // Override tsconfig's noEmit setting: a normal build must emit,
+        // but only after checking has succeeded.
+        .arg("--noEmit")
+        .arg("false")
+        .arg("--noEmitOnError")
+        .arg("--rootDir")
+        .arg(&root_dir)
+        .arg("--outDir")
+        .arg(&staging);
+
+    info!(compiler = %compiler.display(), project = %project.display(), "Checking and compiling TypeScript");
+    if let Err(error) = run_compiler_command(&mut command, compiler, project) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error);
+    }
+
+    let emitted = count_files(&staging);
+    replace_compiled_output(&staging, &js_output)?;
+    Ok(emitted)
 }
 
 fn absolute_path(path: &Path) -> Result<PathBuf, AssetError> {
@@ -319,121 +341,232 @@ mod bundled {
         Ok(compiler)
     }
 
+    const MAX_INSTALL_ATTEMPTS: usize = 8;
+    const INSTALL_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(20);
+
+    enum EvictOutcome {
+        Cleared,
+        AlreadyComplete,
+        Retry,
+    }
+
+    enum AttemptStep {
+        Done,
+        RetryImmediate,
+        RetryAfterDelay,
+    }
+
+    #[derive(Default)]
+    struct ManifestSentinelCoverage {
+        saw_compiler: bool,
+        saw_lib_d_ts: bool,
+        saw_lib_dom_d_ts: bool,
+        entry_count: usize,
+    }
+
+    impl ManifestSentinelCoverage {
+        fn record(&mut self, rel_path: &str, compiler_rel: &str) {
+            if rel_path == compiler_rel {
+                self.saw_compiler = true;
+            } else if rel_path == "package/lib/lib.d.ts" {
+                self.saw_lib_d_ts = true;
+            } else if rel_path == "package/lib/lib.dom.d.ts" {
+                self.saw_lib_dom_d_ts = true;
+            }
+            self.entry_count += 1;
+        }
+
+        fn is_complete(&self) -> bool {
+            self.entry_count > 0 && self.saw_compiler && self.saw_lib_d_ts && self.saw_lib_dom_d_ts
+        }
+    }
+
     pub(super) fn extract_and_install_compiler(
         parent: &Path,
         root: &Path,
     ) -> Result<(), AssetError> {
-        const MAX_INSTALL_ATTEMPTS: usize = 8;
+        let staging = stage_compiler_archive(parent)?;
+        let result = install_staged_cache(&staging, parent, root);
+        if result.is_err() {
+            let _ = fs::remove_dir_all(&staging);
+        }
+        result
+    }
 
+    fn stage_compiler_archive(parent: &Path) -> Result<PathBuf, AssetError> {
+        verify_archive_checksum()?;
+        let staging = create_unique_dir(parent, ".taxus-tsc")?;
+        if let Err(error) = populate_staged_cache(&staging) {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(error);
+        }
+        Ok(staging)
+    }
+
+    fn verify_archive_checksum() -> Result<(), AssetError> {
         let digest = format!("{:x}", Sha256::digest(archive::ARCHIVE));
         if digest != archive::SHA256 {
             return Err(AssetError::TypeScript(format!(
                 "bundled compiler archive failed SHA-256 verification: {digest}"
             )));
         }
+        Ok(())
+    }
 
-        let staging = create_unique_dir(parent, ".taxus-tsc")?;
+    fn populate_staged_cache(staging: &Path) -> Result<(), AssetError> {
         let decoder = GzDecoder::new(archive::ARCHIVE);
         let mut tar = Archive::new(decoder);
-        if let Err(error) = tar.unpack(&staging) {
-            let _ = fs::remove_dir_all(&staging);
-            return Err(AssetError::TypeScript(format!(
-                "could not extract bundled compiler: {error}"
-            )));
-        }
+        tar.unpack(staging).map_err(|error| {
+            AssetError::TypeScript(format!("could not extract bundled compiler: {error}"))
+        })?;
 
-        if !has_required_compiler_files(&staging, archive::COMPILER_PATH) {
+        if !has_required_compiler_files(staging, archive::COMPILER_PATH) {
             let staged_compiler = staging.join(archive::COMPILER_PATH);
-            let _ = fs::remove_dir_all(&staging);
             return Err(AssetError::TypeScript(format!(
                 "bundled compiler archive did not contain {} and its standard libraries",
                 staged_compiler.display()
             )));
         }
 
-        if let Err(error) = write_cache_manifest(&staging, archive::SHA256) {
-            let _ = fs::remove_dir_all(&staging);
-            return Err(error);
-        }
+        write_cache_manifest(staging, archive::SHA256)?;
 
-        if !is_cache_complete(&staging, archive::COMPILER_PATH, archive::SHA256) {
-            let _ = fs::remove_dir_all(&staging);
+        if !is_active_cache_complete(staging) {
             return Err(AssetError::TypeScript(
                 "staged bundled compiler cache failed completeness verification".to_string(),
             ));
         }
+        Ok(())
+    }
 
+    fn is_active_cache_complete(root: &Path) -> bool {
+        is_cache_complete(root, archive::COMPILER_PATH, archive::SHA256)
+    }
+
+    fn install_staged_cache(staging: &Path, parent: &Path, root: &Path) -> Result<(), AssetError> {
         for attempt in 0..MAX_INSTALL_ATTEMPTS {
-            if is_cache_complete(root, archive::COMPILER_PATH, archive::SHA256) {
-                let _ = fs::remove_dir_all(&staging);
-                return Ok(());
-            }
-
-            if root.symlink_metadata().is_ok() {
-                let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
-                let stale = parent.join(format!(".taxus-tsc-stale-{}-{id}", std::process::id()));
-                match fs::rename(root, &stale) {
-                    Ok(()) => remove_path_best_effort(&stale),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => {
-                        if is_cache_complete(root, archive::COMPILER_PATH, archive::SHA256) {
-                            let _ = fs::remove_dir_all(&staging);
-                            return Ok(());
-                        }
-                        if attempt + 1 < MAX_INSTALL_ATTEMPTS {
-                            std::thread::sleep(std::time::Duration::from_millis(20));
-                            continue;
-                        }
-                        if let Err(remove_error) = remove_path(root) {
-                            let _ = fs::remove_dir_all(&staging);
-                            return Err(AssetError::Io {
-                                path: root.to_path_buf(),
-                                source: if remove_error.kind() == std::io::ErrorKind::NotFound {
-                                    error
-                                } else {
-                                    remove_error
-                                },
-                            });
-                        }
-                    }
-                }
-            }
-
-            match fs::rename(&staging, root) {
-                Ok(()) => {
-                    if is_cache_complete(root, archive::COMPILER_PATH, archive::SHA256) {
-                        return Ok(());
-                    }
-                    if attempt + 1 == MAX_INSTALL_ATTEMPTS {
-                        return Err(AssetError::TypeScript(format!(
-                            "extracted compiler cache at {} is incomplete",
-                            root.display()
-                        )));
-                    }
-                }
-                Err(error) => {
-                    if is_cache_complete(root, archive::COMPILER_PATH, archive::SHA256) {
-                        let _ = fs::remove_dir_all(&staging);
-                        return Ok(());
-                    }
-                    if attempt + 1 < MAX_INSTALL_ATTEMPTS {
-                        std::thread::sleep(std::time::Duration::from_millis(20));
-                        continue;
-                    }
-                    let _ = fs::remove_dir_all(&staging);
-                    return Err(AssetError::Io {
-                        path: root.to_path_buf(),
-                        source: error,
-                    });
-                }
+            let is_last_attempt = attempt + 1 == MAX_INSTALL_ATTEMPTS;
+            match run_install_attempt(staging, parent, root, is_last_attempt)? {
+                AttemptStep::Done => return Ok(()),
+                AttemptStep::RetryImmediate => continue,
+                AttemptStep::RetryAfterDelay => std::thread::sleep(INSTALL_RETRY_DELAY),
             }
         }
 
-        let _ = fs::remove_dir_all(&staging);
         Err(AssetError::TypeScript(format!(
             "could not install bundled compiler cache at {}",
             root.display()
         )))
+    }
+
+    fn run_install_attempt(
+        staging: &Path,
+        parent: &Path,
+        root: &Path,
+        is_last_attempt: bool,
+    ) -> Result<AttemptStep, AssetError> {
+        if is_active_cache_complete(root) {
+            let _ = fs::remove_dir_all(staging);
+            return Ok(AttemptStep::Done);
+        }
+
+        match evict_incomplete_cache(parent, root, is_last_attempt)? {
+            EvictOutcome::Cleared => promote_staged_cache(staging, root, is_last_attempt),
+            EvictOutcome::AlreadyComplete => {
+                let _ = fs::remove_dir_all(staging);
+                Ok(AttemptStep::Done)
+            }
+            EvictOutcome::Retry => Ok(AttemptStep::RetryAfterDelay),
+        }
+    }
+
+    fn evict_incomplete_cache(
+        parent: &Path,
+        root: &Path,
+        is_last_attempt: bool,
+    ) -> Result<EvictOutcome, AssetError> {
+        if root.symlink_metadata().is_err() {
+            return Ok(EvictOutcome::Cleared);
+        }
+
+        let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
+        let stale = parent.join(format!(".taxus-tsc-stale-{}-{id}", std::process::id()));
+        match fs::rename(root, &stale) {
+            Ok(()) => {
+                remove_path_best_effort(&stale);
+                Ok(EvictOutcome::Cleared)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(EvictOutcome::Cleared),
+            Err(error) => handle_evict_error(root, error, is_last_attempt),
+        }
+    }
+
+    fn handle_evict_error(
+        root: &Path,
+        rename_error: std::io::Error,
+        is_last_attempt: bool,
+    ) -> Result<EvictOutcome, AssetError> {
+        if is_active_cache_complete(root) {
+            return Ok(EvictOutcome::AlreadyComplete);
+        }
+        if !is_last_attempt {
+            return Ok(EvictOutcome::Retry);
+        }
+        remove_path(root)
+            .map(|()| EvictOutcome::Cleared)
+            .map_err(|remove_error| AssetError::Io {
+                path: root.to_path_buf(),
+                source: if remove_error.kind() == std::io::ErrorKind::NotFound {
+                    rename_error
+                } else {
+                    remove_error
+                },
+            })
+    }
+
+    fn promote_staged_cache(
+        staging: &Path,
+        root: &Path,
+        is_last_attempt: bool,
+    ) -> Result<AttemptStep, AssetError> {
+        match fs::rename(staging, root) {
+            Ok(()) => verify_promoted_cache(root, is_last_attempt),
+            Err(error) => handle_promote_error(staging, root, error, is_last_attempt),
+        }
+    }
+
+    fn verify_promoted_cache(
+        root: &Path,
+        is_last_attempt: bool,
+    ) -> Result<AttemptStep, AssetError> {
+        if is_active_cache_complete(root) {
+            return Ok(AttemptStep::Done);
+        }
+        if is_last_attempt {
+            return Err(AssetError::TypeScript(format!(
+                "extracted compiler cache at {} is incomplete",
+                root.display()
+            )));
+        }
+        Ok(AttemptStep::RetryImmediate)
+    }
+
+    fn handle_promote_error(
+        staging: &Path,
+        root: &Path,
+        error: std::io::Error,
+        is_last_attempt: bool,
+    ) -> Result<AttemptStep, AssetError> {
+        if is_active_cache_complete(root) {
+            let _ = fs::remove_dir_all(staging);
+            return Ok(AttemptStep::Done);
+        }
+        if !is_last_attempt {
+            return Ok(AttemptStep::RetryAfterDelay);
+        }
+        Err(AssetError::Io {
+            path: root.to_path_buf(),
+            source: error,
+        })
     }
 
     pub(super) fn is_cache_complete(
@@ -448,49 +581,40 @@ mod bundled {
         let Ok(manifest) = fs::read_to_string(root.join(CACHE_MANIFEST)) else {
             return false;
         };
+        verify_manifest_contents(&manifest, root, compiler_rel, expected_sha256)
+    }
+
+    fn verify_manifest_contents(
+        manifest: &str,
+        root: &Path,
+        compiler_rel: &str,
+        expected_sha256: &str,
+    ) -> bool {
         let mut lines = manifest.lines();
-        let Some(header) = lines.next() else {
-            return false;
-        };
-        if header != format!("sha256:{expected_sha256}") {
+        if !lines
+            .next()
+            .is_some_and(|header| header == format!("sha256:{expected_sha256}"))
+        {
             return false;
         }
 
-        let mut saw_compiler = false;
-        let mut saw_lib_d_ts = false;
-        let mut saw_lib_dom_d_ts = false;
-        let mut entry_count = 0usize;
-
-        for line in lines {
-            if line.is_empty() {
-                continue;
-            }
-            let Some((size_str, rel_path)) = line.split_once('\t') else {
+        let mut coverage = ManifestSentinelCoverage::default();
+        for line in lines.filter(|line| !line.is_empty()) {
+            let Some(rel_path) = verify_manifest_entry(root, line) else {
                 return false;
             };
-            let Ok(expected_size) = size_str.parse::<u64>() else {
-                return false;
-            };
-            let Some(full_path) = join_safe_relative(root, rel_path) else {
-                return false;
-            };
-            let Ok(meta) = fs::metadata(&full_path) else {
-                return false;
-            };
-            if !meta.is_file() || meta.len() != expected_size {
-                return false;
-            }
-            if rel_path == compiler_rel {
-                saw_compiler = true;
-            } else if rel_path == "package/lib/lib.d.ts" {
-                saw_lib_d_ts = true;
-            } else if rel_path == "package/lib/lib.dom.d.ts" {
-                saw_lib_dom_d_ts = true;
-            }
-            entry_count += 1;
+            coverage.record(rel_path, compiler_rel);
         }
 
-        entry_count > 0 && saw_compiler && saw_lib_d_ts && saw_lib_dom_d_ts
+        coverage.is_complete()
+    }
+
+    fn verify_manifest_entry<'a>(root: &Path, line: &'a str) -> Option<&'a str> {
+        let (size_str, rel_path) = line.split_once('\t')?;
+        let expected_size = size_str.parse::<u64>().ok()?;
+        let full_path = join_safe_relative(root, rel_path)?;
+        let meta = fs::metadata(full_path).ok()?;
+        (meta.is_file() && meta.len() == expected_size).then_some(rel_path)
     }
 
     fn create_unique_dir(parent: &Path, prefix: &str) -> Result<PathBuf, AssetError> {
