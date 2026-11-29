@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-11-29
+
 ### Changed
 
 - **build**: decompose `SiteBuilder::build_inner` into stage-group methods, extract `SiteTreeBuilder::build` assembly helpers in `taxus-domain`, and split `RouteDiscovery::discover_tree_from_source` (#106, #108, #113)
