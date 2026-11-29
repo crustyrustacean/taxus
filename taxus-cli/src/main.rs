@@ -6,6 +6,8 @@
 //! It uses the generator library to build static sites from Markdown content.
 
 use clap::Parser;
+use std::path::Path;
+use std::process::ExitCode;
 use taxus_cli::cli::{Cli, Commands};
 use taxus_cli::commands::{
     BuildArgs, InitArgs, ServeArgs, run_build, run_clean, run_init, run_routes, run_serve,
@@ -15,24 +17,25 @@ use taxus_cli::telemetry::{init, init_tracing};
 use tracing::info;
 
 #[tokio::main]
-async fn main() {
+async fn main() -> ExitCode {
     let cli = Cli::parse();
+    setup_tracing(&cli.command);
+    dispatch(cli.command).await
+}
 
-    // Initialize tracing based on command and flags
-    match &cli.command {
-        Commands::Build { verbose, quiet, .. } => {
+fn setup_tracing(command: &Commands) {
+    match command {
+        Commands::Build { verbose, quiet, .. } | Commands::Serve { verbose, quiet, .. } => {
             init_tracing(*verbose, *quiet);
         }
-        Commands::Serve { verbose, quiet, .. } => {
-            init_tracing(*verbose, *quiet);
-        }
-        _ => {
+        Commands::Clean { .. } | Commands::Init { .. } | Commands::Routes { .. } => {
             init();
         }
     }
+}
 
-    // actions based on the CLI command
-    match cli.command {
+async fn dispatch(command: Commands) -> ExitCode {
+    match command {
         Commands::Build {
             dir,
             verbose,
@@ -41,39 +44,18 @@ async fn main() {
             dry_run,
             clean,
             output,
-        } => {
-            match run_build(&BuildArgs {
+        } => handle_build(
+            BuildArgs {
                 dir,
                 verbose,
                 include_drafts,
                 dry_run,
                 clean,
                 output,
-            }) {
-                Ok(report) => {
-                    if !quiet {
-                        report.print_summary();
-                    }
-
-                    if report.is_failure() {
-                        std::process::exit(1);
-                    }
-                }
-                Err(e) => {
-                    render_error(&e);
-                    std::process::exit(1);
-                }
-            }
-        }
-        Commands::Clean { dir } => match run_clean(&dir) {
-            Ok(()) => {
-                info!("✓ Output directory cleaned.");
-            }
-            Err(e) => {
-                render_error(&e);
-                std::process::exit(1);
-            }
-        },
+            },
+            quiet,
+        ),
+        Commands::Clean { dir } => handle_clean(&dir),
         Commands::Init {
             path,
             name,
@@ -81,30 +63,15 @@ async fn main() {
             force,
             no_islands,
             typescript,
-        } => {
-            match run_init(&InitArgs {
-                path,
-                name,
-                base_url,
-                force,
-                islands: !no_islands,
-                typescript,
-            }) {
-                Ok(report) => {
-                    report.print_summary();
-                }
-                Err(e) => {
-                    render_command_error(&e);
-                    std::process::exit(1);
-                }
-            }
-        }
-        Commands::Routes { dir } => {
-            if let Err(e) = run_routes(&dir) {
-                render_error(&e);
-                std::process::exit(1);
-            }
-        }
+        } => handle_init(InitArgs {
+            path,
+            name,
+            base_url,
+            force,
+            islands: !no_islands,
+            typescript,
+        }),
+        Commands::Routes { dir } => handle_routes(&dir),
         Commands::Serve {
             dir,
             host,
@@ -114,7 +81,7 @@ async fn main() {
             open,
             include_drafts,
         } => {
-            if let Err(e) = run_serve(&ServeArgs {
+            handle_serve(ServeArgs {
                 dir,
                 host,
                 port,
@@ -124,10 +91,71 @@ async fn main() {
                 verbose,
             })
             .await
-            {
-                render_command_error(&e);
-                std::process::exit(1);
+        }
+    }
+}
+
+fn handle_build(args: BuildArgs, quiet: bool) -> ExitCode {
+    match run_build(&args) {
+        Ok(report) => {
+            if !quiet {
+                report.print_summary();
             }
+            if report.is_failure() {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Err(e) => {
+            render_error(&e);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn handle_clean(dir: &Path) -> ExitCode {
+    match run_clean(dir) {
+        Ok(()) => {
+            info!("✓ Output directory cleaned.");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            render_error(&e);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn handle_init(args: InitArgs) -> ExitCode {
+    match run_init(&args) {
+        Ok(report) => {
+            report.print_summary();
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            render_command_error(&e);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn handle_routes(dir: &Path) -> ExitCode {
+    match run_routes(dir) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            render_error(&e);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn handle_serve(args: ServeArgs) -> ExitCode {
+    match run_serve(&args).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            render_command_error(&e);
+            ExitCode::FAILURE
         }
     }
 }
