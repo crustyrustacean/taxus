@@ -8,7 +8,9 @@ use taxus::error::GeneratorError;
 use taxus::{BuildReport, SiteBuilder};
 
 use crate::error::{CommandError, InitError};
-use crate::init::{InitOptions, InitReport, InitScaffolder};
+use crate::init::{InitOptions, InitReport, InitScaffolder, derive_site_name, is_directory_empty};
+
+const DEFAULT_BASE_URL: &str = "https://example.com";
 
 // ---------------------------------------------------------------------------
 // Serve
@@ -148,55 +150,63 @@ pub struct InitArgs {
 }
 
 pub fn run_init(args: &InitArgs) -> Result<InitReport, CommandError> {
-    use crate::init::{derive_site_name, is_directory_empty};
+    ensure_target_dir_ready(&args.path, args.force)?;
+    let options = build_init_options(args);
+    let report = InitScaffolder::new(options).scaffold(&args.path)?;
+    Ok(report)
+}
 
-    // Check if directory is empty
-    if !args.force {
-        let is_empty = is_directory_empty(&args.path)?;
-        if !is_empty {
-            // Prompt user for confirmation
-            print!(
-                "Directory '{}' is not empty. Continue? (y/N): ",
-                args.path.display()
-            );
-            io::stdout().flush().ok();
-
-            let stdin = io::stdin();
-            let mut input = String::new();
-            if stdin.lock().read_line(&mut input).is_ok() {
-                let trimmed = input.trim().to_lowercase();
-                if trimmed != "y" && trimmed != "yes" {
-                    return Err(InitError::Cancelled.into());
-                }
-            } else {
-                return Err(InitError::Cancelled.into());
-            }
-        }
+fn ensure_target_dir_ready(path: &Path, force: bool) -> Result<(), CommandError> {
+    if force || is_directory_empty(path)? {
+        return Ok(());
     }
+    let stdin = io::stdin();
+    let mut reader = stdin.lock();
+    let stdout = io::stdout();
+    let mut writer = stdout.lock();
+    confirm_non_empty_dir_with(path, &mut reader, &mut writer)?;
+    Ok(())
+}
 
-    // Derive site name from path if not provided
+fn confirm_non_empty_dir_with(
+    path: &Path,
+    reader: &mut impl BufRead,
+    writer: &mut impl Write,
+) -> Result<(), InitError> {
+    write!(
+        writer,
+        "Directory '{}' is not empty. Continue? (y/N): ",
+        path.display()
+    )
+    .ok();
+    writer.flush().ok();
+
+    let mut input = String::new();
+    if reader.read_line(&mut input).is_ok() && is_affirmative(&input) {
+        Ok(())
+    } else {
+        Err(InitError::Cancelled)
+    }
+}
+
+fn is_affirmative(input: &str) -> bool {
+    matches!(input.trim().to_lowercase().as_str(), "y" | "yes")
+}
+
+fn build_init_options(args: &InitArgs) -> InitOptions {
     let name = args
         .name
         .clone()
         .unwrap_or_else(|| derive_site_name(&args.path));
-
-    // Use default base URL if not provided
     let base_url = args
         .base_url
         .clone()
-        .unwrap_or_else(|| "https://example.com".to_string());
+        .unwrap_or_else(|| DEFAULT_BASE_URL.to_string());
 
-    // Create options and scaffolder
-    let options = InitOptions::new(&name, &base_url)
+    InitOptions::new(&name, &base_url)
         .with_force(args.force)
         .with_islands(args.islands)
-        .with_typescript(args.typescript);
-    let scaffolder = InitScaffolder::new(options);
-
-    // Scaffold the site
-    let report = scaffolder.scaffold(&args.path)?;
-
-    Ok(report)
+        .with_typescript(args.typescript)
 }
 
 // ---------------------------------------------------------------------------
@@ -249,4 +259,87 @@ pub fn run_routes(dir: &Path) -> Result<(), GeneratorError> {
     );
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+    use tempfile::TempDir;
+
+    #[test]
+    fn test_is_affirmative_accepts_y_and_yes_case_insensitively() {
+        assert!(is_affirmative("y"));
+        assert!(is_affirmative("Y"));
+        assert!(is_affirmative("yes"));
+        assert!(is_affirmative("  YES \n"));
+        assert!(!is_affirmative("n"));
+        assert!(!is_affirmative(""));
+        assert!(!is_affirmative("maybe"));
+    }
+
+    #[test]
+    fn test_confirm_non_empty_dir_with_prompts_and_handles_responses() {
+        let path = Path::new("existing-site");
+
+        let mut out = Vec::new();
+        let mut reader = Cursor::new("YES\r\n".as_bytes());
+        assert!(confirm_non_empty_dir_with(path, &mut reader, &mut out).is_ok());
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "Directory 'existing-site' is not empty. Continue? (y/N): "
+        );
+
+        let mut out = Vec::new();
+        let mut reader = Cursor::new("n\n".as_bytes());
+        assert!(matches!(
+            confirm_non_empty_dir_with(path, &mut reader, &mut out),
+            Err(InitError::Cancelled)
+        ));
+
+        let mut out = Vec::new();
+        let mut reader = Cursor::new("".as_bytes());
+        assert!(matches!(
+            confirm_non_empty_dir_with(path, &mut reader, &mut out),
+            Err(InitError::Cancelled)
+        ));
+    }
+
+    #[test]
+    fn test_build_init_options_uses_defaults_when_omitted() {
+        let args = InitArgs {
+            path: PathBuf::from("/tmp/my-blog"),
+            name: None,
+            base_url: None,
+            force: false,
+            islands: true,
+            typescript: true,
+        };
+        let options = build_init_options(&args);
+        assert_eq!(options.name, "my-blog");
+        assert_eq!(options.base_url, DEFAULT_BASE_URL);
+        assert!(!options.force);
+        assert!(options.islands);
+        assert!(options.typescript);
+    }
+
+    #[test]
+    fn test_run_init_scaffolds_empty_and_forced_non_empty_dirs() {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(dir.path().join("existing.txt"), "keep").unwrap();
+
+        let report = run_init(&InitArgs {
+            path: dir.path().to_path_buf(),
+            name: Some("Forced Site".to_string()),
+            base_url: Some("https://forced.example.com".to_string()),
+            force: true,
+            islands: false,
+            typescript: false,
+        })
+        .unwrap();
+
+        assert_eq!(report.files_created, 18);
+        assert!(dir.path().join("existing.txt").exists());
+        assert!(dir.path().join("site.toml").exists());
+    }
 }

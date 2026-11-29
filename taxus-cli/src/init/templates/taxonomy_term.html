@@ -1,13 +1,13 @@
 {% extends "base.html" %}
 
-{% block title %}Series: {{ extra.taxonomy.name }} - {{ site.name }}{% endblock %}
+{% block title %}{{ term_label }}: {{ extra.taxonomy.name }} - {{ site.name }}{% endblock %}
 
 {% block content %}
 <section>
-    <h1>Series: {{ extra.taxonomy.name }}</h1>
+    <h1>{{ term_heading }}</h1>
     <p>{{ extra.taxonomy.page_count }} post(s)</p>
     {% if extra.taxonomy.pages %}
-    <ol class="page-list">
+    <{{ list_tag }} class="page-list">
         {% for page in extra.taxonomy.pages %}
         <li>
             <a href="{{ page.path }}">
@@ -18,7 +18,7 @@
             </a>
         </li>
         {% endfor %}
-    </ol>
+    </{{ list_tag }}>
     {% endif %}
 </section>
 {% endblock %}
