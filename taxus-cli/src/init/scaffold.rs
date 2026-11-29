@@ -72,10 +72,11 @@ impl InitScaffolder {
 
     /// Create all scaffolded files.
     ///
-    /// The file list is [`manifest`], not this function: templates come from
-    /// [`manifest::TEMPLATES`] and the rest from [`manifest::OTHER_FILES`],
-    /// alongside the two files whose contents are built rather than read
-    /// (`site.toml` and `_index.md`, both of which interpolate the site name).
+    /// The file list and templates live in [`manifest`]: page/section/taxonomy
+    /// templates come from [`manifest::TEMPLATES`], config/index templates are
+    /// rendered via [`manifest::render_site_config`] and
+    /// [`manifest::render_index_content`], and the remaining entries come from
+    /// [`manifest::OTHER_FILES`].
     fn create_files(&self, path: &Path, report: &mut InitReport) -> InitResult<()> {
         // Resolve optional script placeholders as well as islands.
         for template in manifest::TEMPLATES {
@@ -91,8 +92,8 @@ impl InitScaffolder {
             )?;
         }
 
-        // site.toml and content/_index.md carry the site name, so they are
-        // rendered here rather than read from disk.
+        // site.toml and content/_index.md are manifest-backed templates that
+        // interpolate site options before writing.
         self.create_site_config(path, report)?;
         self.create_index_content(path, report)?;
         if self.options.typescript {
@@ -110,98 +111,14 @@ impl InitScaffolder {
 
     /// Create the site.toml configuration file.
     fn create_site_config(&self, path: &Path, report: &mut InitReport) -> InitResult<()> {
-        let config_path = path.join("site.toml");
-
-        if config_path.exists() {
-            return Ok(()); // Don't overwrite existing config
-        }
-
-        let islands_setting = if self.options.islands {
-            ""
-        } else {
-            // The scaffold's templates never call island(); say so in
-            // the config so the build skips the WASM client (#56).
-            "\n# Plain Tera/Markdown site (--no-islands): no WASM hydration.\nislands = false"
-        };
-
-        let typescript_setting = if self.options.typescript {
-            "\n\n[typescript]\n# Type-check and emit browser JavaScript with Taxus's bundled compiler.\nenabled = true"
-        } else {
-            ""
-        };
-
-        let content = format!(
-            r#"[site]
-name = "{}"
-base_url = "{}"
-
-[build]
-content_dir = "content"
-output_dir = "dist"
-static_dir = "static"
-styles_dir = "styles"
-templates_dir = "templates"{islands_setting}
-
-[images]
-# Responsive hero image variants (widths in px).
-widths = [400, 800, 1200]
-# Output format: "webp", "jpeg" (or "jpg"), or "png".
-format = "webp"
-# Encoding quality 1-100. Applies to jpeg and webp only; png is lossless
-# and ignores it. Changing this re-encodes variants on the next build.
-quality = 80
-{typescript_setting}
-"#,
-            self.options.name, self.options.base_url
-        );
-
-        std::fs::write(&config_path, content).map_err(|e| InitError::FileWrite {
-            path: config_path.clone(),
-            source: e,
-        })?;
-
-        report.files_created += 1;
-        report.created_files.push(config_path);
-        Ok(())
+        let content = manifest::render_site_config(&self.options);
+        self.write_if_absent(&path.join("site.toml"), &content, report)
     }
 
     /// Create the content/_index.md file.
     fn create_index_content(&self, path: &Path, report: &mut InitReport) -> InitResult<()> {
-        let index_path = path.join("content/_index.md");
-
-        if index_path.exists() {
-            return Ok(()); // Don't overwrite existing content
-        }
-
-        let content = format!(
-            r#"+++
-title = "Home"
-description = "Welcome to {}"
-+++
-
-# Welcome to {}
-
-This is your new static site. Start editing this file to add your content.
-
-## Getting Started
-
-1. Edit `site.toml` to configure your site settings
-2. Add new markdown files in the `content/` directory
-3. Customize templates in `templates/`
-4. Run `taxus serve` to develop your site, with hot-reloading of changes.
-5. Run `taxus build` to generate your site
-"#,
-            self.options.name, self.options.name
-        );
-
-        std::fs::write(&index_path, content).map_err(|e| InitError::FileWrite {
-            path: index_path.clone(),
-            source: e,
-        })?;
-
-        report.files_created += 1;
-        report.created_files.push(index_path);
-        Ok(())
+        let content = manifest::render_index_content(&self.options);
+        self.write_if_absent(&path.join("content/_index.md"), &content, report)
     }
 
     /// Write a file unless it is already there.

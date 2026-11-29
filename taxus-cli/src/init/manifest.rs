@@ -12,19 +12,19 @@
 //! (#111). Adding a template is one row in [`TEMPLATES`]; the help text
 //! follows automatically.
 //!
-//! File *contents* live beside this module as real files, under
-//! `init/templates/` for Tera and `init/styles/` for SCSS, and are read with
+//! File *contents* live beside this module as real files — under
+//! `init/templates/` for Tera (with shared `taxonomy_index.html` and
+//! `taxonomy_term.html` templates parameterized per taxonomy), `init/styles/`
+//! for SCSS, `init/site.toml`, and `init/content/_index.md` — and are read with
 //! `include_str!`. They are ordinary text files: lintable, syntax-highlighted,
-//! and editable without touching Rust. The stylesheets already worked this way;
-//! the templates now do too.
+//! and editable without touching Rust.
 //!
 //! # Placeholders
 //!
-//! A template that varies with the [`islands`](super::InitOptions::islands)
-//! flag carries a `{{ placeholder }}` token in the file on disk, and its
-//! manifest row names the [`Variant`] that supplies the text. The token is
-//! removed after substitution, so a `--no-islands` site receives no empty
-//! island markup at all.
+//! Files that vary with [`InitOptions`](super::InitOptions) or taxonomy kind
+//! carry `{{ placeholder }}` tokens in the file on disk, and their manifest
+//! entries or renderers supply the replacement text. Disabled options remove
+//! the token, so a `--no-islands` site receives no empty island markup at all.
 //!
 //! Substitution touches only the tokens a row declares. A template's own Tera
 //! — `{{ site.name }}`, `{% for page in section.pages %}` — is left exactly as
@@ -116,6 +116,90 @@ impl Variants {
 {{ island(component="Counter", initial=3) | safe }}
 "#,
     }]);
+
+    /// `tags.html` taxonomy index substitutions into `taxonomy_index.html`.
+    pub const TAGS_INDEX: Variants = Variants(&[
+        Variant {
+            placeholder: "taxonomy_heading",
+            text: "Tags",
+        },
+        Variant {
+            placeholder: "taxonomy_empty",
+            text: "No tags yet.",
+        },
+    ]);
+
+    /// `categories.html` taxonomy index substitutions into `taxonomy_index.html`.
+    pub const CATEGORIES_INDEX: Variants = Variants(&[
+        Variant {
+            placeholder: "taxonomy_heading",
+            text: "Categories",
+        },
+        Variant {
+            placeholder: "taxonomy_empty",
+            text: "No categories yet.",
+        },
+    ]);
+
+    /// `series.html` taxonomy index substitutions into `taxonomy_index.html`.
+    pub const SERIES_INDEX: Variants = Variants(&[
+        Variant {
+            placeholder: "taxonomy_heading",
+            text: "Series",
+        },
+        Variant {
+            placeholder: "taxonomy_empty",
+            text: "No series yet.",
+        },
+    ]);
+
+    /// `tags_term.html` substitutions into `taxonomy_term.html`.
+    pub const TAGS_TERM: Variants = Variants(&[
+        Variant {
+            placeholder: "term_label",
+            text: "Tag",
+        },
+        Variant {
+            placeholder: "term_heading",
+            text: "Tagged \"{{ extra.taxonomy.name }}\"",
+        },
+        Variant {
+            placeholder: "list_tag",
+            text: "ul",
+        },
+    ]);
+
+    /// `categories_term.html` substitutions into `taxonomy_term.html`.
+    pub const CATEGORIES_TERM: Variants = Variants(&[
+        Variant {
+            placeholder: "term_label",
+            text: "Category",
+        },
+        Variant {
+            placeholder: "term_heading",
+            text: "Category: {{ extra.taxonomy.name }}",
+        },
+        Variant {
+            placeholder: "list_tag",
+            text: "ul",
+        },
+    ]);
+
+    /// `series_term.html` substitutions into `taxonomy_term.html`.
+    pub const SERIES_TERM: Variants = Variants(&[
+        Variant {
+            placeholder: "term_label",
+            text: "Series",
+        },
+        Variant {
+            placeholder: "term_heading",
+            text: "Series: {{ extra.taxonomy.name }}",
+        },
+        Variant {
+            placeholder: "list_tag",
+            text: "ol",
+        },
+    ]);
 }
 
 /// One scaffolded template: what it is called, what it is for, and how it
@@ -163,40 +247,47 @@ pub const TEMPLATES: &[Template] = &[
     Template {
         name: "tags.html",
         description: "tag index",
-        contents: include_str!("templates/tags.html"),
-        variants: Variants::NONE,
+        contents: include_str!("templates/taxonomy_index.html"),
+        variants: Variants::TAGS_INDEX,
     },
     Template {
         name: "categories.html",
         description: "category index",
-        contents: include_str!("templates/categories.html"),
-        variants: Variants::NONE,
+        contents: include_str!("templates/taxonomy_index.html"),
+        variants: Variants::CATEGORIES_INDEX,
     },
     Template {
         name: "series.html",
         description: "series index",
-        contents: include_str!("templates/series.html"),
-        variants: Variants::NONE,
+        contents: include_str!("templates/taxonomy_index.html"),
+        variants: Variants::SERIES_INDEX,
     },
     Template {
         name: "tags_term.html",
         description: "single tag page",
-        contents: include_str!("templates/tags_term.html"),
-        variants: Variants::NONE,
+        contents: include_str!("templates/taxonomy_term.html"),
+        variants: Variants::TAGS_TERM,
     },
     Template {
         name: "categories_term.html",
         description: "single category page",
-        contents: include_str!("templates/categories_term.html"),
-        variants: Variants::NONE,
+        contents: include_str!("templates/taxonomy_term.html"),
+        variants: Variants::CATEGORIES_TERM,
     },
     Template {
         name: "series_term.html",
         description: "single series page",
-        contents: include_str!("templates/series_term.html"),
-        variants: Variants::NONE,
+        contents: include_str!("templates/taxonomy_term.html"),
+        variants: Variants::SERIES_TERM,
     },
 ];
+
+const SITE_CONFIG_TEMPLATE: &str = include_str!("site.toml");
+const INDEX_CONTENT_TEMPLATE: &str = include_str!("content/_index.md");
+
+const ISLANDS_DISABLED_SETTING: &str =
+    "\n# Plain Tera/Markdown site (--no-islands): no WASM hydration.\nislands = false";
+const TYPESCRIPT_ENABLED_SETTING: &str = "\n\n[typescript]\n# Type-check and emit browser JavaScript with Taxus's bundled compiler.\nenabled = true";
 
 /// Every directory the scaffold creates, as `(name, description)`.
 pub const DIRECTORIES: &[(&str, &str)] = &[
@@ -295,13 +386,13 @@ pub fn layout() -> Vec<(String, &'static str)> {
 /// nothing at all when off. The tokens are removed in both cases, so a
 /// `--no-islands` site has no leftover `{{ … }}` for Tera to print literally.
 ///
-/// Borrows when there is nothing to do, which is the case for eight of the ten
-/// templates and for every scaffold of a template without variants.
+/// Borrows when there is nothing to do, which is the case for two of the ten
+/// templates (`page.html` and `404.html`) and for any template without variants.
 pub fn resolve(template: &Template, islands: bool) -> Cow<'_, str> {
     resolve_with_typescript(template, islands, false)
 }
 
-/// Resolve the scaffold's optional WASM and TypeScript script placeholders.
+/// Resolve the scaffold's optional placeholders (WASM, scripts, taxonomy).
 pub fn resolve_with_typescript(
     template: &Template,
     islands: bool,
@@ -311,27 +402,45 @@ pub fn resolve_with_typescript(
         return Cow::Borrowed(template.contents);
     }
 
-    let mut contents = template.contents.to_string();
-    for variant in template.variants.0 {
-        let enabled = match variant.placeholder {
-            "wasm_script" => islands,
-            "javascript_script" => !typescript,
-            "typescript_script" => typescript,
-            _ => false,
-        };
-        let one = Variants(std::slice::from_ref(variant));
-        contents = if enabled {
-            substitute(&contents, &one)
-        } else {
-            strip(&contents, &one)
-        };
-    }
+    let contents = rewrite_with(template.contents, |name| {
+        let variant = template.variants.0.iter().find(|v| v.placeholder == name)?;
+        Some(is_variant_enabled(name, islands, typescript).then_some(variant.text))
+    });
 
     if contents == template.contents {
         Cow::Borrowed(template.contents)
     } else {
         Cow::Owned(contents)
     }
+}
+
+fn is_variant_enabled(placeholder: &str, islands: bool, typescript: bool) -> bool {
+    match placeholder {
+        "taxonomy_heading" | "taxonomy_empty" | "term_label" | "term_heading" | "list_tag" => true,
+        "wasm_script" => islands,
+        "javascript_script" => !typescript,
+        "typescript_script" => typescript,
+        _ => false,
+    }
+}
+
+/// Render `site.toml` from its manifest template for the given options.
+pub fn render_site_config(options: &super::InitOptions) -> String {
+    rewrite_with(SITE_CONFIG_TEMPLATE, |name| match name {
+        "site_name" => Some(Some(options.name.as_str())),
+        "base_url" => Some(Some(options.base_url.as_str())),
+        "islands_setting" => Some((!options.islands).then_some(ISLANDS_DISABLED_SETTING)),
+        "typescript_setting" => Some(options.typescript.then_some(TYPESCRIPT_ENABLED_SETTING)),
+        _ => None,
+    })
+}
+
+/// Render `content/_index.md` from its manifest template for the given options.
+pub fn render_index_content(options: &super::InitOptions) -> String {
+    rewrite_with(INDEX_CONTENT_TEMPLATE, |name| match name {
+        "site_name" => Some(Some(options.name.as_str())),
+        _ => None,
+    })
 }
 
 /// Replace a file's placeholders with the text of the matching [`Variant`].
@@ -377,6 +486,22 @@ fn rewrite(contents: &str, variants: &Variants, mode: Mode) -> String {
         return contents.to_string();
     }
 
+    rewrite_with(contents, |name| {
+        let variant = variants.0.iter().find(|v| v.placeholder == name)?;
+        Some(match mode {
+            Mode::Substitute => Some(variant.text),
+            Mode::Strip => None,
+        })
+    })
+}
+
+/// Walk `contents`'s `{{ name }}` tokens in a single pass, letting
+/// `resolve_token` choose replacement text (`Some(Some(text))`), removal
+/// (`Some(None)`), or verbatim preservation (`None`).
+fn rewrite_with<'a>(
+    contents: &str,
+    resolve_token: impl Fn(&str) -> Option<Option<&'a str>>,
+) -> String {
     let mut out = String::with_capacity(contents.len());
     let mut rest = contents;
 
@@ -389,22 +514,22 @@ fn rewrite(contents: &str, variants: &Variants, mode: Mode) -> String {
             break;
         };
         let name = after[..close].trim();
-        let claimed = variants.0.iter().find(|v| v.placeholder == name);
 
         // Everything ahead of the token is copied across in every case; the
-        // match only decides the token's own fate.
+        // resolver only decides whether this token is replaced, stripped, or
+        // copied verbatim.
         out.push_str(&rest[..open]);
-        match (mode, claimed) {
-            (Mode::Substitute, Some(variant)) => out.push_str(variant.text),
-            (Mode::Strip, Some(_)) => {}
+        match resolve_token(name) {
+            Some(Some(replacement)) => out.push_str(replacement),
+            Some(None) => {}
             // Not ours. Copy the whole token — braces and body — so a Tera
             // expression like `{{ site.name }}` reaches the user intact.
-            _ => out.push_str(&rest[open..open + 2 + close + 2]),
+            None => out.push_str(&rest[open..open + 2 + close + 2]),
         }
 
         // Resume *after* the token in every case. That is what keeps the pass
-        // single: a `{{ … }}` inside a variant's own text was already consumed
-        // as part of the token we replaced, so it is never rescanned.
+        // single: a `{{ … }}` inside replacement text was already consumed as
+        // part of the token we replaced, so it is never rescanned.
         rest = &after[close + 2..];
     }
 
@@ -496,8 +621,8 @@ mod tests {
 
     #[test]
     fn resolve_borrows_when_there_is_nothing_to_do() {
-        // Eight of ten templates have no placeholders at all. Copying them
-        // would be pure waste on every `taxus init`.
+        // Two of ten templates (page.html and 404.html) have no placeholders at all.
+        // Copying them would be pure waste on every `taxus init`.
         for template in TEMPLATES {
             if template.variants.0.is_empty() {
                 assert!(
@@ -634,5 +759,101 @@ mod tests {
         paths.sort();
         paths.dedup();
         assert_eq!(paths.len(), count, "two manifest rows write the same path");
+    }
+
+    fn normalize_lf(s: &str) -> String {
+        s.replace("\r\n", "\n")
+    }
+
+    #[test]
+    fn resolve_renders_all_six_taxonomy_templates() {
+        let find = |name: &str| {
+            let tpl = TEMPLATES.iter().find(|t| t.name == name).unwrap();
+            normalize_lf(&resolve(tpl, true))
+        };
+
+        let tags = find("tags.html");
+        assert!(tags.contains("{% block title %}Tags - {{ site.name }}{% endblock %}"));
+        assert!(tags.contains("<h1>Tags</h1>"));
+        assert!(tags.contains("<p>No tags yet.</p>"));
+
+        let categories = find("categories.html");
+        assert!(categories.contains("<h1>Categories</h1>"));
+        assert!(categories.contains("<p>No categories yet.</p>"));
+
+        let series = find("series.html");
+        assert!(series.contains("<h1>Series</h1>"));
+        assert!(series.contains("<p>No series yet.</p>"));
+
+        let tags_term = find("tags_term.html");
+        assert!(tags_term.contains("Tag: {{ extra.taxonomy.name }} - {{ site.name }}"));
+        assert!(tags_term.contains("<h1>Tagged \"{{ extra.taxonomy.name }}\"</h1>"));
+        assert!(tags_term.contains("<ul class=\"page-list\">"));
+        assert!(tags_term.contains("</ul>"));
+
+        let categories_term = find("categories_term.html");
+        assert!(categories_term.contains("Category: {{ extra.taxonomy.name }} - {{ site.name }}"));
+        assert!(categories_term.contains("<h1>Category: {{ extra.taxonomy.name }}</h1>"));
+        assert!(categories_term.contains("<ul class=\"page-list\">"));
+
+        let series_term = find("series_term.html");
+        assert!(series_term.contains("Series: {{ extra.taxonomy.name }} - {{ site.name }}"));
+        assert!(series_term.contains("<h1>Series: {{ extra.taxonomy.name }}</h1>"));
+        assert!(series_term.contains("<ol class=\"page-list\">"));
+        assert!(series_term.contains("</ol>"));
+    }
+
+    #[test]
+    fn render_site_config_handles_all_feature_combinations() {
+        let base = crate::init::InitOptions::new("My Site", "https://example.org");
+
+        let default_cfg = normalize_lf(&render_site_config(&base));
+        assert!(default_cfg.contains("name = \"My Site\""));
+        assert!(default_cfg.contains("base_url = \"https://example.org\""));
+        assert!(!default_cfg.contains("islands = false"));
+        assert!(!default_cfg.contains("[typescript]"));
+        assert!(!default_cfg.contains("{{"));
+
+        let plain_cfg = normalize_lf(&render_site_config(&base.clone().without_islands()));
+        assert!(plain_cfg.contains("templates_dir = \"templates\"\n# Plain Tera/Markdown site"));
+        assert!(plain_cfg.contains("islands = false"));
+        assert!(!plain_cfg.contains("[typescript]"));
+
+        let ts_cfg = normalize_lf(&render_site_config(&base.clone().with_typescript(true)));
+        assert!(!ts_cfg.contains("islands = false"));
+        assert!(ts_cfg.contains("\n[typescript]\n"));
+        assert!(ts_cfg.contains("enabled = true"));
+
+        let plain_ts_cfg = normalize_lf(&render_site_config(
+            &base.without_islands().with_typescript(true),
+        ));
+        assert!(plain_ts_cfg.contains("islands = false"));
+        assert!(plain_ts_cfg.contains("enabled = true"));
+    }
+
+    #[test]
+    fn render_index_content_interpolates_site_name() {
+        let opts = crate::init::InitOptions::new("Docs Site", "https://docs.example.com");
+        let rendered = normalize_lf(&render_index_content(&opts));
+        assert!(rendered.contains("description = \"Welcome to Docs Site\""));
+        assert!(rendered.contains("# Welcome to Docs Site"));
+        assert!(!rendered.contains("{{"));
+    }
+
+    #[test]
+    fn site_and_index_templates_only_use_expected_placeholders() {
+        assert_eq!(
+            tokens(SITE_CONFIG_TEMPLATE),
+            vec![
+                "site_name",
+                "base_url",
+                "islands_setting",
+                "typescript_setting"
+            ]
+        );
+        assert_eq!(
+            tokens(INDEX_CONTENT_TEMPLATE),
+            vec!["site_name", "site_name"]
+        );
     }
 }

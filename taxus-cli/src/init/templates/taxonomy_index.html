@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 
-{% block title %}Tags - {{ site.name }}{% endblock %}
+{% block title %}{{ taxonomy_heading }} - {{ site.name }}{% endblock %}
 
 {% block content %}
 <section>
-    <h1>Tags</h1>
+    <h1>{{ taxonomy_heading }}</h1>
     {% if extra.taxonomy.terms %}
     <ul class="taxonomy-list">
         {% for term in extra.taxonomy.terms %}
@@ -16,7 +16,7 @@
         {% endfor %}
     </ul>
     {% else %}
-    <p>No tags yet.</p>
+    <p>{{ taxonomy_empty }}</p>
     {% endif %}
 </section>
 {% endblock %}
