@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **build**: decompose `SiteBuilder::build_inner` into stage-group methods, extract `SiteTreeBuilder::build` assembly helpers in `taxus-domain`, and split `RouteDiscovery::discover_tree_from_source` (#106, #108, #113)
+- **shortcodes**: consolidate quote-aware scanners, extract `ShortcodePageContext` from `expand_shortcodes_in_page`, and decompose shortcode argument parsing (#109)
+- **templates**: split Tera comment and `{% raw %}` block blanking passes in `blank_non_source_regions` (#112)
+- **typescript**: decompose `TypeScriptProcessor::process`, bundled compiler cache installation, and cache manifest verification, plus the TypeScript vendor and browser smoke Python scripts (#169, #170)
+- **cli**: split `main` tracing and subcommand dispatch, flatten `run_init`, deduplicate the six taxonomy starter templates onto shared parameterized templates, and render `site.toml` and `content/_index.md` from manifest templates (#107, #110, #119, #120)
+
+### Fixed
+
+- **tests**: close the temporary template handle before building and direct output into `dist/` in `tests/internal_links.rs` so Windows test runs do not hit file locks or delete sibling source inputs
+
 ## [2.0.2] - 2026-11-26
 
 ### Fixed
