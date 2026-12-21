@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **docs**: add root `CONTRIBUTING.md` and `AGENTS.md` outlining developer and coding-agent workflows, crate boundaries, and verification commands
+- **tooling**: add cross-platform `justfile` with documented task shortcuts for Windows, Linux, and macOS (`update`, `fmt`, `lint`, `check`, `test`, `ci`, `check-lib`, `check-wasm`, `golden`, `check-ts`, `doc`, `book`, `serve`, and more)
+
+### Changed
+
+- **deps**: update 59 workspace dependencies in `Cargo.lock` to the latest Rust 1.90-compatible versions (including `jiff` 1.1.1, `tokio` 1.55.0, `serde` 1.0.230, `serde_json` 1.0.157, `http` 1.6.0, `hyper` 1.13.1, `tracing` 0.1.45, and `tracing-subscriber` 0.3.24)
+
 ## [2.0.3] - 2026-11-29
 
 ### Changed
