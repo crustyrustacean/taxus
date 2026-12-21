@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.4] - 2026-12-21
+
 ### Added
 
 - **docs**: add root `CONTRIBUTING.md` and `AGENTS.md` outlining developer and coding-agent workflows, crate boundaries, and verification commands
