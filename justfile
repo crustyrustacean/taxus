@@ -16,7 +16,7 @@ default:
 # ---------------------------------------------------------------------------
 
 # Usage: `just update`
-# Tip: Follow up with `just ci` and `just audit` to verify nothing broke.
+# Tip: Follow up with `just ci`, `just check-ts`, and `just audit` to verify nothing broke.
 # Update workspace Cargo dependencies (respects MSRV via .cargo/config.toml)
 update:
     cargo update
