@@ -284,10 +284,14 @@ pub const TEMPLATES: &[Template] = &[
 
 const SITE_CONFIG_TEMPLATE: &str = include_str!("site.toml");
 const INDEX_CONTENT_TEMPLATE: &str = include_str!("content/_index.md");
+const AGENTS_MD_TEMPLATE: &str = include_str!("AGENTS.md");
 
 const ISLANDS_DISABLED_SETTING: &str =
     "\n# Plain Tera/Markdown site (--no-islands): no WASM hydration.\nislands = false";
 const TYPESCRIPT_ENABLED_SETTING: &str = "\n\n[typescript]\n# Type-check and emit browser JavaScript with Taxus's bundled compiler.\nenabled = true";
+const AGENTS_TYPESCRIPT_LAYOUT: &str = "\n- scripts/  TypeScript browser modules (compiled to dist/static/ts/)\n- tsconfig.json  TypeScript compiler configuration";
+const AGENTS_ISLAND_SHORTCODE_RULE: &str = "; `island` mounts a Yew component";
+const AGENTS_ISLANDS_SECTION: &str = "\n\n## Islands and search\n- Interactive islands (`Counter`, `SearchBox`) render to HTML at build time with `{{ island(component=\"...\") | safe }}` in templates (or `{{ island(...) }}` in content) and hydrate via `/wasm/client.js`\n- Full-text search builds a TF-IDF index (`dist/search_index.bin`) queried by the `SearchBox` island (set `search = false` under `[build]` in site.toml to disable it)";
 
 /// Every directory the scaffold creates, as `(name, description)`.
 pub const DIRECTORIES: &[(&str, &str)] = &[
@@ -305,7 +309,10 @@ pub const DIRECTORIES: &[(&str, &str)] = &[
 /// writes.
 pub const OTHER_FILES: &[(&str, &str)] = &[
     ("site.toml", "site configuration"),
-    ("AGENTS.md", "instructions for AI agents"),
+    (
+        "AGENTS.md",
+        "instructions for AI agents (omitted with --no-agents)",
+    ),
     ("content/_index.md", "home page content"),
     ("styles/main.scss", "starter stylesheet"),
     (
@@ -439,6 +446,20 @@ pub fn render_site_config(options: &super::InitOptions) -> String {
 pub fn render_index_content(options: &super::InitOptions) -> String {
     rewrite_with(INDEX_CONTENT_TEMPLATE, |name| match name {
         "site_name" => Some(Some(options.name.as_str())),
+        _ => None,
+    })
+}
+
+/// Render `AGENTS.md` from its manifest template for the given options.
+///
+/// Adapts the instructions to the scaffolded features: `--no-islands` omits
+/// islands and search guidance, and `--typescript` adds `scripts/` and
+/// `tsconfig.json` to the layout overview.
+pub fn render_agents_md(options: &super::InitOptions) -> String {
+    rewrite_with(AGENTS_MD_TEMPLATE, |name| match name {
+        "typescript_layout" => Some(options.typescript.then_some(AGENTS_TYPESCRIPT_LAYOUT)),
+        "island_shortcode_rule" => Some(options.islands.then_some(AGENTS_ISLAND_SHORTCODE_RULE)),
+        "islands_section" => Some(options.islands.then_some(AGENTS_ISLANDS_SECTION)),
         _ => None,
     })
 }
@@ -854,6 +875,69 @@ mod tests {
         assert_eq!(
             tokens(INDEX_CONTENT_TEMPLATE),
             vec!["site_name", "site_name"]
+        );
+    }
+
+    #[test]
+    fn render_agents_md_handles_all_feature_combinations() {
+        let base = crate::init::InitOptions::new("My Site", "https://example.org");
+
+        let default_md = normalize_lf(&render_agents_md(&base));
+        assert!(default_md.contains("`island` mounts a Yew component"));
+        assert!(default_md.contains("## Islands and search"));
+        assert!(default_md.contains("SearchBox"));
+        assert!(default_md.contains("{{ name(args) }}"));
+        assert!(default_md.contains("{{ ... }}"));
+        assert!(!default_md.contains("scripts/"));
+        assert!(!default_md.contains("tsconfig.json"));
+
+        let plain_md = normalize_lf(&render_agents_md(&base.clone().without_islands()));
+        assert!(!plain_md.contains("`island` mounts a Yew component"));
+        assert!(!plain_md.contains("## Islands and search"));
+        assert!(!plain_md.contains("SearchBox"));
+        assert!(!plain_md.contains("Yew"));
+        assert!(!plain_md.contains("/wasm/client.js"));
+        assert!(plain_md.contains("`image` and `youtube` render in the content. An unknown name"));
+        assert!(plain_md.contains("{{ name(args) }}"));
+        assert!(!plain_md.contains("scripts/"));
+
+        let ts_md = normalize_lf(&render_agents_md(&base.clone().with_typescript(true)));
+        assert!(ts_md.contains("- scripts/  TypeScript browser modules"));
+        assert!(ts_md.contains("- tsconfig.json  TypeScript compiler configuration"));
+        assert!(ts_md.contains("## Islands and search"));
+
+        let plain_ts_md = normalize_lf(&render_agents_md(
+            &base.without_islands().with_typescript(true),
+        ));
+        assert!(plain_ts_md.contains("- scripts/  TypeScript browser modules"));
+        assert!(!plain_ts_md.contains("## Islands and search"));
+        assert!(!plain_ts_md.contains("SearchBox"));
+
+        for rendered in [&default_md, &plain_md, &ts_md, &plain_ts_md] {
+            for placeholder in [
+                "{{ typescript_layout }}",
+                "{{ island_shortcode_rule }}",
+                "{{ islands_section }}",
+            ] {
+                assert!(
+                    !rendered.contains(placeholder),
+                    "placeholder {placeholder} survived in rendered AGENTS.md"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn agents_md_template_only_uses_expected_placeholders() {
+        assert_eq!(
+            tokens(AGENTS_MD_TEMPLATE),
+            vec![
+                "typescript_layout",
+                "island_shortcode_rule",
+                "islands_section",
+                "name(args)",
+                "...",
+            ]
         );
     }
 }

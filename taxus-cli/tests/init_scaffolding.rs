@@ -204,3 +204,58 @@ fn test_init_creates_scss_file() {
     assert!(content.contains("box-sizing"));
     assert!(content.contains("font-family"));
 }
+
+#[test]
+fn test_init_agents_md_adapts_to_islands_variant() {
+    let default_dir = TempDir::new().unwrap();
+    let default_opts = InitOptions::new("Default Site", "https://default.example.com");
+    InitScaffolder::new(default_opts)
+        .scaffold(default_dir.path())
+        .unwrap();
+
+    let default_agents = std::fs::read_to_string(default_dir.path().join("AGENTS.md")).unwrap();
+    assert!(default_agents.contains("## Islands and search"));
+    assert!(default_agents.contains("SearchBox"));
+    assert!(default_agents.contains("`island` mounts a Yew component"));
+
+    let plain_dir = TempDir::new().unwrap();
+    let plain_opts = InitOptions::new("Plain Site", "https://plain.example.com").without_islands();
+    InitScaffolder::new(plain_opts)
+        .scaffold(plain_dir.path())
+        .unwrap();
+
+    let plain_agents = std::fs::read_to_string(plain_dir.path().join("AGENTS.md")).unwrap();
+    assert!(!plain_agents.contains("## Islands and search"));
+    assert!(!plain_agents.contains("SearchBox"));
+    assert!(!plain_agents.contains("Yew"));
+}
+
+#[test]
+fn test_init_no_agents_omits_agents_md() {
+    let temp_dir = TempDir::new().unwrap();
+    let options = InitOptions::new("Test Site", "https://test.example.com").without_agents();
+
+    let report = InitScaffolder::new(options)
+        .scaffold(temp_dir.path())
+        .unwrap();
+
+    assert!(!temp_dir.path().join("AGENTS.md").exists());
+    assert_eq!(report.files_created, 17);
+}
+
+#[test]
+fn test_init_preserves_existing_agents_md() {
+    let temp_dir = TempDir::new().unwrap();
+    let agents_path = temp_dir.path().join("AGENTS.md");
+    std::fs::write(&agents_path, "# Hand-written instructions\n").unwrap();
+
+    let options = InitOptions::new("Test Site", "https://test.example.com");
+    InitScaffolder::new(options)
+        .scaffold(temp_dir.path())
+        .unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(agents_path).unwrap(),
+        "# Hand-written instructions\n"
+    );
+}

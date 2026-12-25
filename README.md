@@ -102,6 +102,7 @@ The table is the `Commands:` block of `taxus --help`.
 - `-u, --base-url <URL>` — Base URL for the site (must start with http:// or https://)
 - `-f, --force` — Initialize even if the directory is not empty
 - `--no-islands` — Disable islands support for a plain Tera/Markdown scaffold
+- `--no-agents` — Omit the scaffolded `AGENTS.md` file
 - `--typescript` — Scaffold TypeScript sources and enable TypeScript asset compilation (the Taxus binary must include the `typescript` Cargo feature or use a configured compiler)
 
 **`build`**

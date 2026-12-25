@@ -109,6 +109,7 @@ Options:
   -u, --base-url <URL>    Base URL (must start with http:// or https://)
   -f, --force             Initialize even if directory is not empty
       --no-islands        Disable WASM islands hydration (enabled by default)
+      --no-agents         Omit the scaffolded AGENTS.md file
       --typescript        Scaffold TypeScript scripts instead of JavaScript
   -h, --help              Print help
 ```
@@ -118,6 +119,7 @@ Options:
 | File | Description |
 |------|-------------|
 | `site.toml` | Site configuration |
+| `AGENTS.md` | Instructions for AI agents (omitted with `--no-agents`) |
 | `content/_index.md` | Home page content |
 | `templates/base.html` | Base HTML layout |
 | `templates/page.html` | Single-page template |
@@ -149,6 +151,9 @@ taxus init my-site --name "My Blog" --base-url "https://myblog.com"
 
 # Initialize a plain site without islands
 taxus init my-site --no-islands
+
+# Initialize without generating AGENTS.md
+taxus init my-site --no-agents
 
 # Initialize with TypeScript scripts instead of static/scripts.js
 taxus init my-site --typescript

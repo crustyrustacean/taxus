@@ -8,7 +8,7 @@ A static site built with Taxus. Content is in markdown, templates are Tera, outp
 - content/  Markdown pages and posts
 - templates/  Tera templates
 - static/  Files copied verbatim to the output
-- styles/  SCSS, compiled to CSS
+- styles/  SCSS, compiled to CSS{{ typescript_layout }}
 - site.toml  Site configuration (the only config file)
 
 ## The loop
@@ -17,9 +17,9 @@ A static site built with Taxus. Content is in markdown, templates are Tera, outp
 3. Check the output, iterate
 
 ## Rules
-- Shortcodes: `image` and `youtube` render in the content; `island` mounts a Yew component. An unknown name fails the build
+- Shortcodes: `image` and `youtube` render in the content{{ island_shortcode_rule }}. An unknown name fails the build
 - dist/ is generated -- never edit or commit it (the path is set by `output_dir` in site.toml; every build clears it first)
-- Posts use TOML frontmatter: title, date, description, tags, categories, series, draft, slug, weight, template
+- Posts use TOML frontmatter: title, date, description, tags, categories, series, draft, slug, weight, template{{ islands_section }}
 
 ## Gotchas
 - `{{ name(args) }}` spans in markdown content are shortcodes. An unknown name *with* parentheses fails the build (`TemplateError ; UnknownShortcode`); braces *without* parentheses stay as literal text
