@@ -1,6 +1,6 @@
 # CLI Reference
 
-The `taxus` binary provides five subcommands for building and managing static sites.
+The `taxus` binary provides six subcommands for building, validating, and managing static sites.
 
 ## Global Usage
 
@@ -119,6 +119,35 @@ described in [Architecture](./architecture.md).
 13. Generate search index
 14. Write WASM client
 15. Write output files
+
+## `taxus check`
+
+Validate frontmatter, shortcodes, templates, and links without writing to the output directory. See [Site Validation (`taxus check`)](./check.md) for full details and the JSON schema.
+
+```
+taxus check [OPTIONS]
+
+Options:
+  -d, --dir <PATH>          Root directory (must contain site.toml) [default: .]
+      --links[=<MODE>]      Check links: `internal` (default when passed) or `all`
+      --output <OUTPUT>     Output format: text or json [default: text]
+      --include-drafts      Include pages marked draft = true
+      --timeout <SECONDS>   Per-request timeout for external links [default: 10]
+  -h, --help                Print help
+```
+
+### Examples
+
+```bash
+# Validate frontmatter, shortcodes, and templates
+taxus check
+
+# Also check internal links against the Site Tree
+taxus check --links
+
+# Check internal and external links with JSON output
+taxus check --links=all --output json
+```
 
 ## `taxus clean`
 

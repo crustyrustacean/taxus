@@ -88,6 +88,7 @@ The table is the `Commands:` block of `taxus --help`.
 | Command | Description |
 |---------|-------------|
 | `build` | Build the static site from Markdown content and templates |
+| `check` | Validate frontmatter, shortcodes, templates, and links without writing dist/ |
 | `clean` | Remove all generated files from the output directory |
 | `init` | Initialize a new site with a default directory structure |
 | `routes` | List all routes that would be discovered from the content directory |
@@ -114,6 +115,13 @@ The table is the `Commands:` block of `taxus --help`.
 - `-o, --output <PATH>` — Override the output directory from site.toml
 - `--report <FORMAT>` — Output format for the build report: `human` (default) or `json`
 - `--report-file <PATH>` — Write the machine-readable JSON build report to a file
+
+**`check`**
+
+- `--links[=<MODE>]` — Validate internal links against the Site Tree (`--links` / `--links=internal`) or also probe external HTTP/HTTPS links with timeouts (`--links=all`)
+- `--output <FORMAT>` — Output format: `text` (default) or `json`
+- `--include-drafts` — Include draft pages in validation
+- `--timeout <SECONDS>` — Per-request timeout for external links (default: `10`)
 
 **`serve`**
 

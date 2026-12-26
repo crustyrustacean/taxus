@@ -43,6 +43,7 @@
 // Module declarations
 pub mod assets;
 pub mod build;
+pub mod check;
 pub mod config;
 pub mod content;
 pub mod error;
@@ -56,6 +57,7 @@ pub mod templates;
 // Re-exports for convenience
 pub use assets::{AssetProcessor, AssetReport, ScssProcessor, StaticCopier};
 pub use build::{BuildReport, SiteBuilder, StageTiming};
+pub use check::{CheckOptions, CheckOutcome, CheckReport, ExternalLinkRef, Finding, Severity};
 pub use config::{BuildConfig, ImageConfig, SiteConfig, SiteMeta, TypeScriptConfig};
 pub use content::{ContentSource, FilesystemContentSource, Frontmatter, Page};
 pub use error::{

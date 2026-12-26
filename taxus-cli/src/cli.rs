@@ -24,6 +24,25 @@ pub enum ReportFormat {
     Json,
 }
 
+/// Link validation mode for `taxus check --links`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum LinkCheckMode {
+    /// Validate internal links against the Site Tree and static/co-located assets.
+    Internal,
+    /// Validate internal links and external HTTP/HTTPS links (with timeouts).
+    All,
+}
+
+/// Output format for `taxus check`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
+pub enum CheckOutputFormat {
+    /// Human-readable text findings (default).
+    #[default]
+    Text,
+    /// Machine-readable JSON report printed to stdout.
+    Json,
+}
+
 #[cfg(feature = "typescript")]
 const TAXUS_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (TypeScript enabled)");
 #[cfg(not(feature = "typescript"))]
@@ -126,6 +145,49 @@ pub enum Commands {
         /// `--dry-run`.
         #[arg(long, value_name = "PATH")]
         report_file: Option<PathBuf>,
+    },
+
+    /// Validate frontmatter, shortcodes, templates, and links without writing dist/.
+    ///
+    /// Inspects the site read-only and reports structured findings. Exits with
+    /// status 0 when there are no error findings, and non-zero otherwise. Never
+    /// creates or modifies the output directory.
+    ///
+    /// Examples:
+    ///   taxus check
+    ///   taxus check --dir ./my-site --links
+    ///   taxus check --links=all --output json
+    Check {
+        /// Root directory of the site (must contain site.toml).
+        #[arg(short, long, default_value = ".", value_name = "PATH")]
+        dir: PathBuf,
+
+        /// Check links in Markdown content.
+        ///
+        /// Pass `--links` (or `--links=internal`) to validate internal links
+        /// against Site Tree membership. Pass `--links=all` to also probe
+        /// external HTTP/HTTPS links with timeouts.
+        #[arg(
+            long,
+            value_enum,
+            num_args = 0..=1,
+            default_missing_value = "internal",
+            require_equals = true,
+            value_name = "MODE"
+        )]
+        links: Option<LinkCheckMode>,
+
+        /// Output format for check findings (`text` or `json`).
+        #[arg(long, value_enum, default_value_t = CheckOutputFormat::Text)]
+        output: CheckOutputFormat,
+
+        /// Include pages marked `draft = true` in validation.
+        #[arg(long)]
+        include_drafts: bool,
+
+        /// Per-request timeout in seconds for external links (`--links=all`).
+        #[arg(long, default_value_t = 10, value_name = "SECONDS")]
+        timeout: u64,
     },
 
     /// Remove all generated files from the output directory.
@@ -411,5 +473,58 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(err.kind(), clap::error::ErrorKind::InvalidValue);
+    }
+
+    #[test]
+    fn check_flags_default_and_parse_links_variants() {
+        let cli = Cli::try_parse_from(["taxus", "check"]).unwrap();
+        match cli.command {
+            Commands::Check {
+                links,
+                output,
+                include_drafts,
+                timeout,
+                ..
+            } => {
+                assert!(links.is_none());
+                assert_eq!(output, CheckOutputFormat::Text);
+                assert!(!include_drafts);
+                assert_eq!(timeout, 10);
+            }
+            _ => panic!("expected the check subcommand"),
+        }
+
+        let cli = Cli::try_parse_from(["taxus", "check", "--links", "--output", "json"]).unwrap();
+        match cli.command {
+            Commands::Check { links, output, .. } => {
+                assert_eq!(links, Some(LinkCheckMode::Internal));
+                assert_eq!(output, CheckOutputFormat::Json);
+            }
+            _ => panic!("expected the check subcommand"),
+        }
+
+        let cli = Cli::try_parse_from([
+            "taxus",
+            "check",
+            "--links=all",
+            "--output",
+            "json",
+            "--timeout",
+            "5",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Check {
+                links,
+                output,
+                timeout,
+                ..
+            } => {
+                assert_eq!(links, Some(LinkCheckMode::All));
+                assert_eq!(output, CheckOutputFormat::Json);
+                assert_eq!(timeout, 5);
+            }
+            _ => panic!("expected the check subcommand"),
+        }
     }
 }

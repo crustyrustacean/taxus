@@ -8,10 +8,11 @@
 use clap::Parser;
 use std::path::Path;
 use std::process::ExitCode;
-use taxus_cli::cli::{Cli, Commands, ReportFormat};
+use taxus_cli::check::format_check_report_text;
+use taxus_cli::cli::{CheckOutputFormat, Cli, Commands, ReportFormat};
 use taxus_cli::commands::{
-    BuildArgs, InitArgs, ServeArgs, run_build, run_clean, run_init, run_routes, run_serve,
-    write_report_file,
+    BuildArgs, CheckArgs, InitArgs, ServeArgs, run_build, run_check, run_clean, run_init,
+    run_routes, run_serve, write_report_file,
 };
 use taxus_cli::error::{render_command_error, render_error};
 use taxus_cli::telemetry::{init, init_tracing, init_tracing_to_stderr};
@@ -36,6 +37,9 @@ fn setup_tracing(command: &Commands) {
         }
         Commands::Build { verbose, quiet, .. } | Commands::Serve { verbose, quiet, .. } => {
             init_tracing(*verbose, *quiet);
+        }
+        Commands::Check { .. } => {
+            init_tracing_to_stderr(false, true);
         }
         Commands::Clean { .. } | Commands::Init { .. } | Commands::Routes { .. } => {
             init();
@@ -68,6 +72,24 @@ async fn dispatch(command: Commands) -> ExitCode {
             report,
             report_file.as_deref(),
         ),
+        Commands::Check {
+            dir,
+            links,
+            output,
+            include_drafts,
+            timeout,
+        } => {
+            handle_check(
+                CheckArgs {
+                    dir,
+                    links,
+                    include_drafts,
+                    timeout_secs: timeout,
+                },
+                output,
+            )
+            .await
+        }
         Commands::Clean { dir } => handle_clean(&dir),
         Commands::Init {
             path,
@@ -148,6 +170,25 @@ fn handle_build(
             render_error(&e);
             ExitCode::FAILURE
         }
+    }
+}
+
+async fn handle_check(args: CheckArgs, output: CheckOutputFormat) -> ExitCode {
+    let report = run_check(&args).await;
+    match output {
+        CheckOutputFormat::Text => print!("{}", format_check_report_text(&report)),
+        CheckOutputFormat::Json => match report.to_json() {
+            Ok(json) => println!("{json}"),
+            Err(e) => {
+                eprintln!("Failed to serialize check report: {e}");
+                return ExitCode::FAILURE;
+            }
+        },
+    }
+    if report.ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 

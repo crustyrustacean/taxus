@@ -21,6 +21,7 @@
 - [Islands Architecture](./islands.md)
 - [Search](./search.md)
 - [CLI Reference](./cli.md)
+- [Site Validation (`taxus check`)](./check.md)
 - [Development Server](./serve.md)
 - [Styling](./styling.md)
 - [Deployment](./deployment.md)
