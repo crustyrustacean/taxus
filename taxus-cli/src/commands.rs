@@ -146,6 +146,7 @@ pub struct InitArgs {
     pub base_url: Option<String>,
     pub force: bool,
     pub islands: bool,
+    pub agents: bool,
     pub typescript: bool,
 }
 
@@ -206,6 +207,7 @@ fn build_init_options(args: &InitArgs) -> InitOptions {
     InitOptions::new(&name, &base_url)
         .with_force(args.force)
         .with_islands(args.islands)
+        .with_agents(args.agents)
         .with_typescript(args.typescript)
 }
 
@@ -313,6 +315,7 @@ mod tests {
             base_url: None,
             force: false,
             islands: true,
+            agents: false,
             typescript: true,
         };
         let options = build_init_options(&args);
@@ -320,6 +323,7 @@ mod tests {
         assert_eq!(options.base_url, DEFAULT_BASE_URL);
         assert!(!options.force);
         assert!(options.islands);
+        assert!(!options.agents);
         assert!(options.typescript);
     }
 
@@ -334,6 +338,7 @@ mod tests {
             base_url: Some("https://forced.example.com".to_string()),
             force: true,
             islands: false,
+            agents: true,
             typescript: false,
         })
         .unwrap();

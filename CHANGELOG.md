@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **init**: add `--no-agents` flag to `taxus init` to opt out of scaffolding `AGENTS.md` (#115)
+
+### Changed
+
+- **init**: adapt scaffolded `AGENTS.md` to `--no-islands` (omitting islands and search guidance) and `--typescript` (documenting `scripts/` and `tsconfig.json`) (#115)
+
 ## [2.0.4] - 2026-12-21
 
 ### Added

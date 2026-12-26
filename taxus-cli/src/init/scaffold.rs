@@ -104,7 +104,9 @@ impl InitScaffolder {
         // the bytes below.
         self.create_stylesheet(path, report)?;
         self.create_static_files(path, report)?;
-        self.create_agents_md(path, report)?;
+        if self.options.agents {
+            self.create_agents_md(path, report)?;
+        }
 
         Ok(())
     }
@@ -244,8 +246,8 @@ impl InitScaffolder {
     }
 
     fn create_agents_md(&self, path: &Path, report: &mut InitReport) -> InitResult<()> {
-        let agents_md = include_str!("AGENTS.md");
-        self.write_if_absent(&path.join("AGENTS.md"), agents_md, report)?;
+        let agents_md = manifest::render_agents_md(&self.options);
+        self.write_if_absent(&path.join("AGENTS.md"), &agents_md, report)?;
 
         Ok(())
     }
@@ -439,14 +441,53 @@ mod tests {
     #[test]
     fn test_scaffold_creates_agents_md_content() {
         let temp_dir = TempDir::new().unwrap();
-        let scaffolder = InitScaffolder::new(test_options());
+        let options = test_options();
+        let scaffolder = InitScaffolder::new(options.clone());
 
         scaffolder.scaffold(temp_dir.path()).unwrap();
 
-        let expected_agents_md_contents = include_str!("AGENTS.md");
+        let expected_agents_md_contents = manifest::render_agents_md(&options);
         let agents_md_contents =
             std::fs::read_to_string(temp_dir.path().join("AGENTS.md")).unwrap();
         assert_eq!(expected_agents_md_contents, agents_md_contents);
+    }
+
+    #[test]
+    fn test_scaffold_without_agents_omits_agents_md() {
+        let temp_dir = TempDir::new().unwrap();
+        let scaffolder = InitScaffolder::new(test_options().without_agents());
+
+        let report = scaffolder.scaffold(temp_dir.path()).unwrap();
+
+        assert!(!temp_dir.path().join("AGENTS.md").exists());
+        assert_eq!(report.files_created, 17);
+    }
+
+    #[test]
+    fn test_scaffold_does_not_overwrite_existing_agents_md() {
+        let temp_dir = TempDir::new().unwrap();
+        let agents_path = temp_dir.path().join("AGENTS.md");
+        std::fs::write(&agents_path, "# Custom AGENTS.md\n").unwrap();
+
+        InitScaffolder::new(test_options())
+            .scaffold(temp_dir.path())
+            .unwrap();
+
+        let content = std::fs::read_to_string(agents_path).unwrap();
+        assert_eq!(content, "# Custom AGENTS.md\n");
+    }
+
+    #[test]
+    fn test_scaffold_without_islands_adapts_agents_md() {
+        let temp_dir = TempDir::new().unwrap();
+        InitScaffolder::new(test_options().without_islands())
+            .scaffold(temp_dir.path())
+            .unwrap();
+
+        let content = std::fs::read_to_string(temp_dir.path().join("AGENTS.md")).unwrap();
+        assert!(!content.contains("## Islands and search"));
+        assert!(!content.contains("SearchBox"));
+        assert!(!content.contains("Yew"));
     }
 
     #[test]

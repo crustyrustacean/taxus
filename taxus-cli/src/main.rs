@@ -62,6 +62,7 @@ async fn dispatch(command: Commands) -> ExitCode {
             base_url,
             force,
             no_islands,
+            no_agents,
             typescript,
         } => handle_init(InitArgs {
             path,
@@ -69,6 +70,7 @@ async fn dispatch(command: Commands) -> ExitCode {
             base_url,
             force,
             islands: !no_islands,
+            agents: !no_agents,
             typescript,
         }),
         Commands::Routes { dir } => handle_routes(&dir),

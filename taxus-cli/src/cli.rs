@@ -168,6 +168,14 @@ pub enum Commands {
         #[arg(long)]
         no_islands: bool,
 
+        /// Omit the scaffolded `AGENTS.md` file.
+        ///
+        /// By default, taxus writes an `AGENTS.md` at the site root teaching
+        /// AI coding agents the build/verify loop and site conventions. Pass
+        /// this flag to skip creating it.
+        #[arg(long)]
+        no_agents: bool,
+
         /// Enable the bundled TypeScript type-check and browser-JS compile step.
         #[arg(long)]
         typescript: bool,
@@ -299,5 +307,40 @@ mod tests {
     fn serve_rejects_invalid_host() {
         let err = parse_serve(&["taxus", "serve", "--host", "not-an-ip"]).unwrap_err();
         assert_eq!(err.kind(), clap::error::ErrorKind::ValueValidation);
+    }
+
+    #[test]
+    fn init_defaults_include_islands_and_agents() {
+        let cli = Cli::try_parse_from(["taxus", "init", "my-site"]).unwrap();
+        match cli.command {
+            Commands::Init {
+                no_islands,
+                no_agents,
+                typescript,
+                ..
+            } => {
+                assert!(!no_islands);
+                assert!(!no_agents);
+                assert!(!typescript);
+            }
+            _ => panic!("expected the init subcommand"),
+        }
+    }
+
+    #[test]
+    fn init_accepts_no_agents_and_no_islands_flags() {
+        let cli = Cli::try_parse_from(["taxus", "init", "my-site", "--no-agents", "--no-islands"])
+            .unwrap();
+        match cli.command {
+            Commands::Init {
+                no_islands,
+                no_agents,
+                ..
+            } => {
+                assert!(no_islands);
+                assert!(no_agents);
+            }
+            _ => panic!("expected the init subcommand"),
+        }
     }
 }

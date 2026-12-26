@@ -28,6 +28,8 @@ pub struct InitOptions {
     pub force: bool,
     /// Include islands support (Yew/WASM hydration)
     pub islands: bool,
+    /// Include a starter `AGENTS.md` file at the site root
+    pub agents: bool,
     /// Include a TypeScript browser-script starter.
     pub typescript: bool,
 }
@@ -39,6 +41,7 @@ impl Default for InitOptions {
             base_url: "https://example.com".to_string(),
             force: false,
             islands: true,
+            agents: true,
             typescript: false,
         }
     }
@@ -52,6 +55,7 @@ impl InitOptions {
             base_url: base_url.into(),
             force: false,
             islands: true,
+            agents: true,
             typescript: false,
         }
     }
@@ -65,6 +69,18 @@ impl InitOptions {
     /// Set the islands flag.
     pub fn with_islands(mut self, islands: bool) -> Self {
         self.islands = islands;
+        self
+    }
+
+    /// Set whether to scaffold `AGENTS.md`.
+    pub fn with_agents(mut self, agents: bool) -> Self {
+        self.agents = agents;
+        self
+    }
+
+    /// Omit the scaffolded `AGENTS.md` file.
+    pub fn without_agents(mut self) -> Self {
+        self.agents = false;
         self
     }
 
