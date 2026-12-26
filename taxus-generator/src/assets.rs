@@ -44,6 +44,7 @@ pub use styles::ScssProcessor;
 pub use typescript::TypeScriptProcessor;
 
 use crate::error::AssetError;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// Trait for processing assets from source to destination.
@@ -77,7 +78,7 @@ pub trait AssetProcessor: Send + Sync {
 ///
 /// Contains statistics about the processing operation including
 /// files processed, skipped, and any errors encountered.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssetReport {
     /// Number of files successfully processed
     pub files_processed: usize,

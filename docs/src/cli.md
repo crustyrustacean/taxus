@@ -23,6 +23,8 @@ Options:
       --dry-run            Simulate without writing files
       --clean              Remove output directory before building
   -o, --output <PATH>      Override the output directory from site.toml
+      --report <REPORT>    Report output format: human or json [default: human]
+      --report-file <PATH> Write the JSON build report to PATH
   -h, --help               Print help
 ```
 
@@ -49,7 +51,53 @@ taxus build --clean
 
 # Override output directory
 taxus build --output /tmp/preview
+
+# Emit a machine-readable JSON report to stdout (logs go to stderr)
+taxus build --report json
+
+# Dry-run and write the JSON report to a file
+taxus build --dry-run --report json --report-file build-report.json
 ```
+
+### JSON Report Schema
+
+Passing `--report json` prints a serialized `BuildReport` to `stdout` (routing
+diagnostic logs to `stderr`, or silencing them with `--quiet`). Passing
+`--report-file <PATH>` writes the same JSON object to disk and composes with
+`--dry-run`.
+
+```json
+{
+  "pages_rendered": 12,
+  "sections_rendered": 3,
+  "drafts_skipped": 1,
+  "sitemap_urls": 15,
+  "assets": {
+    "files_processed": 8,
+    "files_skipped": 0,
+    "errors": []
+  },
+  "duration_ms": 142,
+  "warnings": [],
+  "output_dir": "dist",
+  "stages": [
+    { "stage": 1, "name": "discover_routes", "duration_ms": 4 },
+    { "stage": 2, "name": "load_templates", "duration_ms": 12 }
+  ]
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `pages_rendered` | integer | Number of non-section pages rendered |
+| `sections_rendered` | integer | Number of section pages rendered (including pagination pages) |
+| `drafts_skipped` | integer | Number of `draft = true` pages excluded from the build |
+| `sitemap_urls` | integer | Number of URLs included in `sitemap.xml` |
+| `assets` | object | Asset summary (`files_processed`, `files_skipped`, `errors`) |
+| `duration_ms` | integer | Total wall-clock build time in milliseconds |
+| `warnings` | array of string | Advisory warnings collected during the build |
+| `output_dir` | string | Configured or overridden output directory path |
+| `stages` | array of object | Per-stage timings (`stage` `1..=15`, `name`, `duration_ms`) |
 
 ### Build Pipeline Stages
 

@@ -8,12 +8,13 @@
 use clap::Parser;
 use std::path::Path;
 use std::process::ExitCode;
-use taxus_cli::cli::{Cli, Commands};
+use taxus_cli::cli::{Cli, Commands, ReportFormat};
 use taxus_cli::commands::{
     BuildArgs, InitArgs, ServeArgs, run_build, run_clean, run_init, run_routes, run_serve,
+    write_report_file,
 };
 use taxus_cli::error::{render_command_error, render_error};
-use taxus_cli::telemetry::{init, init_tracing};
+use taxus_cli::telemetry::{init, init_tracing, init_tracing_to_stderr};
 use tracing::info;
 
 #[tokio::main]
@@ -25,6 +26,14 @@ async fn main() -> ExitCode {
 
 fn setup_tracing(command: &Commands) {
     match command {
+        Commands::Build {
+            verbose,
+            quiet,
+            report: ReportFormat::Json,
+            ..
+        } => {
+            init_tracing_to_stderr(*verbose, *quiet);
+        }
         Commands::Build { verbose, quiet, .. } | Commands::Serve { verbose, quiet, .. } => {
             init_tracing(*verbose, *quiet);
         }
@@ -44,6 +53,8 @@ async fn dispatch(command: Commands) -> ExitCode {
             dry_run,
             clean,
             output,
+            report,
+            report_file,
         } => handle_build(
             BuildArgs {
                 dir,
@@ -54,6 +65,8 @@ async fn dispatch(command: Commands) -> ExitCode {
                 output,
             },
             quiet,
+            report,
+            report_file.as_deref(),
         ),
         Commands::Clean { dir } => handle_clean(&dir),
         Commands::Init {
@@ -97,11 +110,33 @@ async fn dispatch(command: Commands) -> ExitCode {
     }
 }
 
-fn handle_build(args: BuildArgs, quiet: bool) -> ExitCode {
+fn handle_build(
+    args: BuildArgs,
+    quiet: bool,
+    report_format: ReportFormat,
+    report_file: Option<&Path>,
+) -> ExitCode {
     match run_build(&args) {
         Ok(report) => {
-            if !quiet {
-                report.print_summary();
+            if let Some(path) = report_file
+                && let Err(e) = write_report_file(&report, path)
+            {
+                render_error(&e);
+                return ExitCode::FAILURE;
+            }
+            match report_format {
+                ReportFormat::Human => {
+                    if !quiet {
+                        report.print_summary();
+                    }
+                }
+                ReportFormat::Json => match report.to_json() {
+                    Ok(json) => println!("{json}"),
+                    Err(e) => {
+                        eprintln!("Failed to serialize build report: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                },
             }
             if report.is_failure() {
                 ExitCode::FAILURE
