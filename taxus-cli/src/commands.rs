@@ -4,9 +4,12 @@ use std::io::{self, BufRead, Write};
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use taxus::error::GeneratorError;
-use taxus::{BuildReport, SiteBuilder};
+use taxus::{BuildReport, CheckOptions, CheckReport, Finding, SiteBuilder};
 
+use crate::check::check_external_links;
+use crate::cli::LinkCheckMode;
 use crate::error::{CommandError, InitError};
 use crate::init::{InitOptions, InitReport, InitScaffolder, derive_site_name, is_directory_empty};
 
@@ -150,6 +153,57 @@ pub fn write_report_file(report: &BuildReport, path: &Path) -> Result<(), Genera
         path: path.to_path_buf(),
         source,
     })
+}
+
+// ---------------------------------------------------------------------------
+// Check
+// ---------------------------------------------------------------------------
+
+pub struct CheckArgs {
+    pub dir: PathBuf,
+    pub links: Option<LinkCheckMode>,
+    pub include_drafts: bool,
+    pub timeout_secs: u64,
+}
+
+pub async fn run_check(args: &CheckArgs) -> CheckReport {
+    let start = Instant::now();
+    let config = match taxus::SiteConfig::from_dir(&args.dir) {
+        Ok(cfg) => cfg,
+        Err(e) => {
+            return CheckReport::new(
+                0,
+                vec![Finding::error(
+                    "config",
+                    Some("site.toml".to_string()),
+                    None,
+                    None,
+                    e.to_string(),
+                )],
+                start.elapsed().as_millis() as u64,
+            );
+        }
+    };
+
+    let options = CheckOptions {
+        include_drafts: args.include_drafts,
+        check_internal_links: args.links.is_some(),
+        collect_external_links: matches!(args.links, Some(LinkCheckMode::All)),
+    };
+
+    let mut outcome = taxus::check::check_site(&config, &options);
+
+    if matches!(args.links, Some(LinkCheckMode::All)) && !outcome.external_links.is_empty() {
+        let external_findings = check_external_links(
+            &outcome.external_links,
+            Duration::from_secs(args.timeout_secs),
+        )
+        .await;
+        outcome.report.extend(external_findings);
+    }
+
+    outcome.report.duration_ms = start.elapsed().as_millis() as u64;
+    outcome.report
 }
 
 // ---------------------------------------------------------------------------

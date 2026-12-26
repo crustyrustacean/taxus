@@ -4,6 +4,7 @@
 //! scaffolding, the development server, telemetry, and command parsing. The
 //! reusable build APIs live in [`taxus`].
 
+pub mod check;
 pub mod cli;
 pub mod commands;
 pub mod error;
