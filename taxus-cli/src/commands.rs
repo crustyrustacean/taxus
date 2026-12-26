@@ -113,7 +113,7 @@ pub fn run_build(args: &BuildArgs) -> Result<BuildReport, GeneratorError> {
     // Clean if requested — create a temporary builder just for the clean step
     if args.clean {
         if args.verbose {
-            println!("Cleaning output directory...");
+            tracing::info!("Cleaning output directory...");
         }
         SiteBuilder::new(config.clone()).clean()?;
     }
@@ -126,6 +126,30 @@ pub fn run_build(args: &BuildArgs) -> Result<BuildReport, GeneratorError> {
         .build()?;
 
     Ok(report)
+}
+
+/// Write a serialized JSON [`BuildReport`] to `path`, creating parent
+/// directories if needed.
+pub fn write_report_file(report: &BuildReport, path: &Path) -> Result<(), GeneratorError> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|source| GeneratorError::Io {
+            path: parent.to_path_buf(),
+            source,
+        })?;
+    }
+
+    let mut json = report.to_json().map_err(|e| GeneratorError::Io {
+        path: path.to_path_buf(),
+        source: std::io::Error::other(e),
+    })?;
+    json.push('\n');
+
+    std::fs::write(path, json).map_err(|source| GeneratorError::Io {
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
 // ---------------------------------------------------------------------------

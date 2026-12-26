@@ -10,9 +10,19 @@
 //! [`init_layout`], because clap's derive needs the text at compile time and the
 //! manifest is built from `include_str!` and a `const` list — neither available as
 //! a doc comment. Deriving it means the help and the scaffolder cannot drift.
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use std::net::IpAddr;
 use std::path::PathBuf;
+
+/// Output format for the `taxus build` summary report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
+pub enum ReportFormat {
+    /// Human-readable terminal summary (default).
+    #[default]
+    Human,
+    /// Machine-readable JSON report printed to stdout.
+    Json,
+}
 
 #[cfg(feature = "typescript")]
 const TAXUS_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (TypeScript enabled)");
@@ -102,6 +112,20 @@ pub enum Commands {
         /// without permanently changing site.toml.
         #[arg(short = 'o', long, value_name = "PATH")]
         output: Option<PathBuf>,
+
+        /// Format for the build report printed to stdout.
+        ///
+        /// Defaults to `human`. Pass `--report json` for a machine-readable
+        /// JSON report on stdout (diagnostic logs are routed to stderr).
+        #[arg(long, value_enum, default_value_t = ReportFormat::Human)]
+        report: ReportFormat,
+
+        /// Write the machine-readable JSON build report to PATH.
+        ///
+        /// Composes with both `--report human` and `--report json`, as well as
+        /// `--dry-run`.
+        #[arg(long, value_name = "PATH")]
+        report_file: Option<PathBuf>,
     },
 
     /// Remove all generated files from the output directory.
@@ -342,5 +366,50 @@ mod tests {
             }
             _ => panic!("expected the init subcommand"),
         }
+    }
+
+    #[test]
+    fn build_report_flags_default_and_parse() {
+        let cli = Cli::try_parse_from(["taxus", "build"]).unwrap();
+        match cli.command {
+            Commands::Build {
+                report,
+                report_file,
+                ..
+            } => {
+                assert_eq!(report, ReportFormat::Human);
+                assert!(report_file.is_none());
+            }
+            _ => panic!("expected the build subcommand"),
+        }
+
+        let cli = Cli::try_parse_from([
+            "taxus",
+            "build",
+            "--report",
+            "json",
+            "--report-file",
+            "build-report.json",
+            "--dry-run",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Build {
+                report,
+                report_file,
+                dry_run,
+                ..
+            } => {
+                assert_eq!(report, ReportFormat::Json);
+                assert_eq!(report_file, Some(PathBuf::from("build-report.json")));
+                assert!(dry_run);
+            }
+            _ => panic!("expected the build subcommand"),
+        }
+
+        let err = Cli::try_parse_from(["taxus", "build", "--report", "xml"])
+            .err()
+            .unwrap();
+        assert_eq!(err.kind(), clap::error::ErrorKind::InvalidValue);
     }
 }

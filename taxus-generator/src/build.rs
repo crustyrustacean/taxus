@@ -36,4 +36,4 @@ mod ssr;
 
 pub use builder::SiteBuilder;
 pub use pipeline::{ProcessedPage, RenderedPage};
-pub use report::BuildReport;
+pub use report::{BuildReport, StageTiming};

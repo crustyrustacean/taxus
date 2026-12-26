@@ -112,6 +112,8 @@ The table is the `Commands:` block of `taxus --help`.
 - `--clean` — Explicitly remove all files before building (normally a build
   already replaces generated output transactionally)
 - `-o, --output <PATH>` — Override the output directory from site.toml
+- `--report <FORMAT>` — Output format for the build report: `human` (default) or `json`
+- `--report-file <PATH>` — Write the machine-readable JSON build report to a file
 
 **`serve`**
 

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **build**: add `--report json` and `--report-file <PATH>` to `taxus build` for machine-readable build reports with per-stage timings, counts, warnings, and serde round-trip support on `BuildReport` (#117)
 - **init**: add `--no-agents` flag to `taxus init` to opt out of scaffolding `AGENTS.md` (#115)
 
 ### Changed

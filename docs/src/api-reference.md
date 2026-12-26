@@ -559,6 +559,8 @@ pub fn compute_permalink(base_url: &str, path: &str) -> String
 
 ### `BuildReport`
 
+`BuildReport`, `AssetReport`, and `StageTiming` implement `serde::Serialize` and `serde::Deserialize` (`duration` serializes as `duration_ms`).
+
 ```rust
 pub struct BuildReport {
     pub pages_rendered: usize,
@@ -569,15 +571,24 @@ pub struct BuildReport {
     pub duration: Duration,
     pub warnings: Vec<String>,
     pub output_dir: PathBuf,
+    pub stages: Vec<StageTiming>,
+}
+
+pub struct StageTiming {
+    pub stage: u8,
+    pub name: String,
+    pub duration_ms: u64,
 }
 ```
 
 | Method | Description |
 |--------|-------------|
-| `print_summary(&self)` | Print summary |
+| `print_summary(&self)` | Print human-readable summary |
+| `to_json(&self) -> Result<String, serde_json::Error>` | Serialize the report as pretty-printed JSON |
 | `total_files(&self) -> usize` | Pages plus sections plus assets |
 | `has_warnings(&self)`, `has_errors(&self)`, `is_failure(&self)` | Status checks |
 | `add_warning(&mut self, warning)` | Record a warning |
+| `record_stage(&mut self, stage, name, duration)` | Record a stage timing |
 
 ### `ProcessedPage` and `RenderedPage`
 

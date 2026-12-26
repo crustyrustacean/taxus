@@ -12,7 +12,7 @@ use crate::build::pipeline::{
     self, ProcessedPage, RenderedPage, alias::AliasPage, feeds::GeneratedFeed,
     sitemap::GeneratedSitemap, taxonomy::RenderedTaxonomy,
 };
-use crate::build::report::BuildReport;
+use crate::build::report::{BuildReport, StageTiming};
 use crate::config::SiteConfig;
 use crate::error::{GeneratorError, Result};
 use crate::highlighting::{CodeHighlighter, LanguageRegistry};
@@ -187,6 +187,18 @@ struct EmitOutputs {
     assets: AssetReport,
 }
 
+fn time_stage<T>(
+    stages: &mut Vec<StageTiming>,
+    stage: u8,
+    name: &'static str,
+    f: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let start = Instant::now();
+    let result = f()?;
+    stages.push(StageTiming::new(stage, name, start.elapsed()));
+    Ok(result)
+}
+
 fn collect_aliases(processed: &[ProcessedPage]) -> Vec<AliasPage> {
     processed
         .iter()
@@ -350,10 +362,12 @@ impl SiteBuilder {
             "Building site"
         );
 
-        let mut parse = self.parse_phases()?;
-        let render = self.analyse_and_render(&mut parse)?;
-        let emit = self.emit_artifacts(&render, &parse)?;
-        let report = Self::assemble_report(output_dir, &parse, &render, emit, start.elapsed());
+        let mut stages = Vec::with_capacity(15);
+        let mut parse = self.parse_phases(&mut stages)?;
+        let render = self.analyse_and_render(&mut parse, &mut stages)?;
+        let emit = self.emit_artifacts(&render, &parse, &mut stages)?;
+        let report =
+            Self::assemble_report(output_dir, &parse, &render, emit, start.elapsed(), stages);
 
         info!(
             duration_ms = report.duration.as_millis() as u64,
@@ -367,65 +381,71 @@ impl SiteBuilder {
 
     /// Run stages 1–3: discover routes, load templates and shortcodes, and
     /// process Markdown content.
-    fn parse_phases(&self) -> Result<ParseOutputs> {
+    fn parse_phases(&self, stages: &mut Vec<StageTiming>) -> Result<ParseOutputs> {
         // Stage 1: Build the Site Tree; routes are derived from it. The tree
         // is immutable from here on — every later stage only queries it.
-        let _routes_span = info_span!("discover_routes").entered();
-        info!("[1/15] Discovering routes...");
-        let tree = pipeline::discover_tree(&self.config)?;
-        let registry = RouteRegistry::from_tree(&tree);
+        let (tree, registry) = time_stage(stages, 1, "discover_routes", || {
+            let _routes_span = info_span!("discover_routes").entered();
+            info!("[1/15] Discovering routes...");
+            let tree = pipeline::discover_tree(&self.config)?;
+            let registry = RouteRegistry::from_tree(&tree);
 
-        if registry.is_empty() {
-            return Err(GeneratorError::NoContent);
-        }
+            if registry.is_empty() {
+                return Err(GeneratorError::NoContent);
+            }
 
-        debug!("Found {} routes", registry.len());
-        drop(_routes_span);
+            debug!("Found {} routes", registry.len());
+            Ok((tree, registry))
+        })?;
 
         // Stage 2: Load templates
-        let _templates_span = info_span!("load_templates").entered();
-        info!("[2/15] Loading templates...");
-        let templates = pipeline::load_templates(&self.config)?;
+        let (templates, shortcodes) = time_stage(stages, 2, "load_templates", || {
+            let _templates_span = info_span!("load_templates").entered();
+            info!("[2/15] Loading templates...");
+            let templates = pipeline::load_templates(&self.config)?;
 
-        debug!(
-            templates_dir = %self.config.build.templates_dir.display(),
-            "Templates loaded"
-        );
+            debug!(
+                templates_dir = %self.config.build.templates_dir.display(),
+                "Templates loaded"
+            );
 
-        // Shortcodes: built-ins plus shortcodes/*.html (a missing
-        // directory means built-ins only). Loaded with the templates —
-        // both are Tera sources the content stage will render through.
-        let mut shortcodes = pipeline::shortcodes::ShortcodeRenderer::new()?;
-        let shortcode_count = shortcodes.load_dir(&self.config.base_dir.join("shortcodes"))?;
-        if shortcode_count > 0 {
-            debug!(shortcodes = shortcode_count, "Shortcodes loaded");
-        }
-        drop(_templates_span);
+            // Shortcodes: built-ins plus shortcodes/*.html (a missing
+            // directory means built-ins only). Loaded with the templates —
+            // both are Tera sources the content stage will render through.
+            let mut shortcodes = pipeline::shortcodes::ShortcodeRenderer::new()?;
+            let shortcode_count = shortcodes.load_dir(&self.config.base_dir.join("shortcodes"))?;
+            if shortcode_count > 0 {
+                debug!(shortcodes = shortcode_count, "Shortcodes loaded");
+            }
+            Ok((templates, shortcodes))
+        })?;
 
         let mut highlighter = self.code_highlighter();
 
         // Stage 3: Process content
-        let _content_span = info_span!("process_content").entered();
-        info!("[3/15] Processing content...");
-        let (processed, drafts_skipped) = pipeline::process_content(
-            &tree,
-            &registry,
-            &self.config,
-            self.include_drafts,
-            highlighter.as_mut(),
-            &shortcodes,
-        )?;
+        let (processed, drafts_skipped) = time_stage(stages, 3, "process_content", || {
+            let _content_span = info_span!("process_content").entered();
+            info!("[3/15] Processing content...");
+            let (processed, drafts_skipped) = pipeline::process_content(
+                &tree,
+                &registry,
+                &self.config,
+                self.include_drafts,
+                highlighter.as_mut(),
+                &shortcodes,
+            )?;
 
-        if processed.is_empty() {
-            return Err(GeneratorError::NoContent);
-        }
+            if processed.is_empty() {
+                return Err(GeneratorError::NoContent);
+            }
 
-        debug!(
-            pages = processed.len(),
-            drafts_skipped = drafts_skipped,
-            "Content processed"
-        );
-        drop(_content_span);
+            debug!(
+                pages = processed.len(),
+                drafts_skipped = drafts_skipped,
+                "Content processed"
+            );
+            Ok((processed, drafts_skipped))
+        })?;
 
         Ok(ParseOutputs {
             tree,
@@ -444,72 +464,85 @@ impl SiteBuilder {
     /// Run stages 4–11: process hero images and co-located assets, render
     /// pages, auxiliary files (`robots.txt`, `404.html`), taxonomy pages,
     /// `sitemap.xml`, and feeds.
-    fn analyse_and_render(&self, parse: &mut ParseOutputs) -> Result<RenderOutputs> {
+    fn analyse_and_render(
+        &self,
+        parse: &mut ParseOutputs,
+        stages: &mut Vec<StageTiming>,
+    ) -> Result<RenderOutputs> {
         let output_dir = &self.config.build.output_dir;
 
         // Stage 4: Process images
-        let _images_span = info_span!("process_images").entered();
-        info!("[4/15] Processing images...");
-        pipeline::process_images(&mut parse.processed, &self.config, self.dry_run)?;
+        time_stage(stages, 4, "process_images", || {
+            let _images_span = info_span!("process_images").entered();
+            info!("[4/15] Processing images...");
+            pipeline::process_images(&mut parse.processed, &self.config, self.dry_run)?;
 
-        debug!(
-            hero_images = parse
-                .processed
-                .iter()
-                .filter(|p| p.hero_image.is_some())
-                .count(),
-            "Images processed"
-        );
-        drop(_images_span);
+            debug!(
+                hero_images = parse
+                    .processed
+                    .iter()
+                    .filter(|p| p.hero_image.is_some())
+                    .count(),
+                "Images processed"
+            );
+            Ok(())
+        })?;
 
         // Stage 5: Copy co-located assets
-        let _colocated_span = info_span!("copy_colocated_assets").entered();
-        info!("[5/15] Copying co-located assets...");
-        let colocated_assets = pipeline::copy_colocated_assets(
-            &self.config.build.content_dir,
-            output_dir,
-            self.dry_run,
-        )?;
+        let colocated_assets = time_stage(stages, 5, "copy_colocated_assets", || {
+            let _colocated_span = info_span!("copy_colocated_assets").entered();
+            info!("[5/15] Copying co-located assets...");
+            let colocated_assets = pipeline::copy_colocated_assets(
+                &self.config.build.content_dir,
+                output_dir,
+                self.dry_run,
+            )?;
 
-        debug!(
-            files_copied = colocated_assets.files_processed,
-            "Co-located assets copied"
-        );
-        drop(_colocated_span);
+            debug!(
+                files_copied = colocated_assets.files_processed,
+                "Co-located assets copied"
+            );
+            Ok(colocated_assets)
+        })?;
 
         // Stage 6: Render pages
-        let _render_span = info_span!("render_pages").entered();
-        info!("[6/15] Rendering pages...");
         let site_context = self.site_context();
-        let rendered = pipeline::pages::render_pages(
-            &parse.processed,
-            &parse.tree,
-            &parse.templates,
-            &site_context,
-        )?;
-        drop(_render_span);
+        let rendered = time_stage(stages, 6, "render_pages", || {
+            let _render_span = info_span!("render_pages").entered();
+            info!("[6/15] Rendering pages...");
+            pipeline::pages::render_pages(
+                &parse.processed,
+                &parse.tree,
+                &parse.templates,
+                &site_context,
+            )
+        })?;
 
         // Stage 7: Generate robots.txt
-        self.emit_robots()?;
+        time_stage(stages, 7, "generate_robots", || self.emit_robots())?;
 
         // Stage 8: Generate 404.html
-        self.emit_not_found(&parse.templates, &site_context)?;
+        time_stage(stages, 8, "generate_404", || {
+            self.emit_not_found(&parse.templates, &site_context)
+        })?;
 
         // Stage 9: Build and render taxonomy pages
-        let _taxonomy_span = info_span!("render_taxonomy").entered();
-        info!("[9/15] Building taxonomy pages...");
-        let taxonomy_map = pipeline::taxonomy::build_taxonomy_map(&parse.tree);
-        let taxonomy_pages = pipeline::taxonomy::render_taxonomy_pages(
-            &parse.processed,
-            &taxonomy_map,
-            &parse.templates,
-            &site_context,
-        )?;
-        debug!(
-            taxonomy_pages = taxonomy_pages.len(),
-            "Taxonomy pages rendered"
-        );
-        drop(_taxonomy_span);
+        let taxonomy_pages = time_stage(stages, 9, "render_taxonomy", || {
+            let _taxonomy_span = info_span!("render_taxonomy").entered();
+            info!("[9/15] Building taxonomy pages...");
+            let taxonomy_map = pipeline::taxonomy::build_taxonomy_map(&parse.tree);
+            let taxonomy_pages = pipeline::taxonomy::render_taxonomy_pages(
+                &parse.processed,
+                &taxonomy_map,
+                &parse.templates,
+                &site_context,
+            )?;
+            debug!(
+                taxonomy_pages = taxonomy_pages.len(),
+                "Taxonomy pages rendered"
+            );
+            Ok(taxonomy_pages)
+        })?;
 
         // Stage 10: Generate sitemap.xml
         //
@@ -518,25 +551,32 @@ impl SiteBuilder {
         // pagination pages stage 6 emits) plus every taxonomy list and
         // term page. Alias redirects are excluded deliberately: they are
         // redirects, not content — each targets a URL already in the set.
-        let _sitemap_span = info_span!("generate_sitemap").entered();
-        info!("[10/15] Generating sitemap.xml...");
-        let sitemap = pipeline::sitemap::generate_sitemap(
-            &rendered,
-            &taxonomy_pages,
-            &parse.processed,
-            &self.config,
-        )?;
-        debug!(urls = sitemap.url_count, "Sitemap generated");
-        pipeline::sitemap::write_sitemap(&sitemap, output_dir, self.dry_run)?;
-        drop(_sitemap_span);
+        let sitemap = time_stage(stages, 10, "generate_sitemap", || {
+            let _sitemap_span = info_span!("generate_sitemap").entered();
+            info!("[10/15] Generating sitemap.xml...");
+            let sitemap = pipeline::sitemap::generate_sitemap(
+                &rendered,
+                &taxonomy_pages,
+                &parse.processed,
+                &self.config,
+            )?;
+            debug!(urls = sitemap.url_count, "Sitemap generated");
+            pipeline::sitemap::write_sitemap(&sitemap, output_dir, self.dry_run)?;
+            Ok(sitemap)
+        })?;
 
         // Stage 11: Generate feeds
-        let _feeds_span = info_span!("generate_feeds").entered();
-        info!("[11/15] Generating feeds...");
-        let feeds =
-            build::pipeline::feeds::generate_feeds(&parse.tree, &parse.processed, &self.config)?;
-        debug!(feeds = feeds.len(), "Feeds generated");
-        drop(_feeds_span);
+        let feeds = time_stage(stages, 11, "generate_feeds", || {
+            let _feeds_span = info_span!("generate_feeds").entered();
+            info!("[11/15] Generating feeds...");
+            let feeds = build::pipeline::feeds::generate_feeds(
+                &parse.tree,
+                &parse.processed,
+                &self.config,
+            )?;
+            debug!(feeds = feeds.len(), "Feeds generated");
+            Ok(feeds)
+        })?;
 
         Ok(RenderOutputs {
             colocated_assets,
@@ -578,27 +618,41 @@ impl SiteBuilder {
 
     /// Run stages 12–15: process assets, emit search index and WASM client, and
     /// write rendered site outputs.
-    fn emit_artifacts(&self, render: &RenderOutputs, parse: &ParseOutputs) -> Result<EmitOutputs> {
+    fn emit_artifacts(
+        &self,
+        render: &RenderOutputs,
+        parse: &ParseOutputs,
+        stages: &mut Vec<StageTiming>,
+    ) -> Result<EmitOutputs> {
         // Stage 12: Process assets
-        let _assets_span = info_span!("process_assets").entered();
-        info!("[12/15] Processing assets...");
-        let mut assets =
-            pipeline::process_assets(&self.config, &self.config.build.output_dir, self.dry_run)?;
+        let assets = time_stage(stages, 12, "process_assets", || {
+            let _assets_span = info_span!("process_assets").entered();
+            info!("[12/15] Processing assets...");
+            let mut assets = pipeline::process_assets(
+                &self.config,
+                &self.config.build.output_dir,
+                self.dry_run,
+            )?;
 
-        // Merge co-located assets report into main assets report
-        assets.merge(render.colocated_assets.clone());
+            // Merge co-located assets report into main assets report
+            assets.merge(render.colocated_assets.clone());
 
-        debug!(files_processed = assets.files_processed, "Assets processed");
-        drop(_assets_span);
+            debug!(files_processed = assets.files_processed, "Assets processed");
+            Ok(assets)
+        })?;
 
         // Stage 13: Generate search index
-        self.emit_search_index(&parse.processed)?;
+        time_stage(stages, 13, "generate_search", || {
+            self.emit_search_index(&parse.processed)
+        })?;
 
         // Stage 14: Write WASM client
-        self.emit_wasm_client()?;
+        time_stage(stages, 14, "build_wasm", || self.emit_wasm_client())?;
 
         // Stage 15: Write output
-        self.write_site_outputs(render, &parse.processed)?;
+        time_stage(stages, 15, "write_output", || {
+            self.write_site_outputs(render, &parse.processed)
+        })?;
 
         Ok(EmitOutputs { assets })
     }
@@ -691,6 +745,7 @@ impl SiteBuilder {
         render: &RenderOutputs,
         emit: EmitOutputs,
         duration: Duration,
+        stages: Vec<StageTiming>,
     ) -> BuildReport {
         let mut report = BuildReport::new(output_dir);
         report.pages_rendered = render.rendered.iter().filter(|r| r.route.is_page()).count();
@@ -703,6 +758,7 @@ impl SiteBuilder {
         report.sitemap_urls = render.sitemap.url_count;
         report.assets = emit.assets;
         report.duration = duration;
+        report.stages = stages;
         report
     }
 

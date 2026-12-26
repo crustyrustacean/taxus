@@ -83,6 +83,25 @@ pub fn init_tracing(verbose: bool, quiet: bool) {
     }
 }
 
+/// Initialize tracing routed to `stderr` so `stdout` remains reserved for
+/// machine-readable output (such as `taxus build --report json`).
+///
+/// Follows the same level precedence as [`init_tracing`].
+pub fn init_tracing_to_stderr(verbose: bool, quiet: bool) {
+    let filter = if quiet {
+        EnvFilter::new("error")
+    } else if verbose {
+        EnvFilter::new("debug")
+    } else {
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"))
+    };
+
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr))
+        .init();
+}
+
 /// Initialize tracing with a specific level override.
 ///
 /// This is useful for CLI flags like `--verbose` or `--quiet`.

@@ -3,12 +3,56 @@
 //! This module provides types for tracking build results and statistics.
 
 use crate::assets::AssetReport;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::Duration;
 use tracing::{info, warn};
 
+/// Serialize and deserialize a [`Duration`] as whole milliseconds (`u64`).
+mod duration_ms {
+    use serde::{Deserialize, Deserializer, Serializer};
+    use std::time::Duration;
+
+    pub fn serialize<S>(duration: &Duration, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_u64(duration.as_millis() as u64)
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<Duration, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let ms = u64::deserialize(deserializer)?;
+        Ok(Duration::from_millis(ms))
+    }
+}
+
+/// Timing recorded for a single build pipeline stage.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StageTiming {
+    /// 1-based stage number (`1..=15`).
+    pub stage: u8,
+    /// Stable machine-readable stage identifier (e.g. `"discover_routes"`).
+    pub name: String,
+    /// Elapsed wall-clock time for this stage in milliseconds.
+    pub duration_ms: u64,
+}
+
+impl StageTiming {
+    /// Create a new stage timing from a [`Duration`].
+    pub fn new(stage: u8, name: impl Into<String>, duration: Duration) -> Self {
+        Self {
+            stage,
+            name: name.into(),
+            duration_ms: duration.as_millis() as u64,
+        }
+    }
+}
+
 /// Report of a completed build.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BuildReport {
     /// Number of pages rendered
     pub pages_rendered: usize,
@@ -20,12 +64,16 @@ pub struct BuildReport {
     pub sitemap_urls: usize,
     /// Asset processing report
     pub assets: AssetReport,
-    /// Build duration
+    /// Build duration (serialized as `duration_ms` in JSON)
+    #[serde(rename = "duration_ms", with = "duration_ms")]
     pub duration: Duration,
     /// Any warnings generated during build
     pub warnings: Vec<String>,
     /// Output directory path
     pub output_dir: PathBuf,
+    /// Per-stage timing breakdown in pipeline order
+    #[serde(default)]
+    pub stages: Vec<StageTiming>,
 }
 
 impl BuildReport {
@@ -40,7 +88,18 @@ impl BuildReport {
             duration: Duration::ZERO,
             warnings: Vec::new(),
             output_dir,
+            stages: Vec::new(),
         }
+    }
+
+    /// Record timing for a single pipeline stage.
+    pub fn record_stage(&mut self, stage: u8, name: impl Into<String>, duration: Duration) {
+        self.stages.push(StageTiming::new(stage, name, duration));
+    }
+
+    /// Serialize this report as pretty-printed JSON.
+    pub fn to_json(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string_pretty(self)
     }
 
     /// Get the total number of files generated (pages + sections + assets).
@@ -240,5 +299,43 @@ mod tests {
 
         // This just ensures print_summary doesn't panic
         report.print_summary();
+    }
+
+    #[test]
+    fn test_build_report_json_round_trip() {
+        let mut report = BuildReport::new(PathBuf::from("dist"));
+        report.pages_rendered = 12;
+        report.sections_rendered = 3;
+        report.drafts_skipped = 2;
+        report.sitemap_urls = 15;
+        report.assets = AssetReport {
+            files_processed: 8,
+            files_skipped: 1,
+            errors: vec!["scss error".to_string()],
+        };
+        report.duration = Duration::from_millis(245);
+        report.add_warning("sample warning");
+        report.record_stage(1, "discover_routes", Duration::from_millis(10));
+        report.record_stage(2, "load_templates", Duration::from_millis(25));
+
+        let json = report.to_json().expect("serialize BuildReport to JSON");
+        let value: serde_json::Value = serde_json::from_str(&json).expect("parse JSON value");
+        assert_eq!(value["pages_rendered"], 12);
+        assert_eq!(value["sections_rendered"], 3);
+        assert_eq!(value["drafts_skipped"], 2);
+        assert_eq!(value["sitemap_urls"], 15);
+        assert_eq!(value["assets"]["files_processed"], 8);
+        assert_eq!(value["assets"]["files_skipped"], 1);
+        assert_eq!(value["assets"]["errors"][0], "scss error");
+        assert_eq!(value["duration_ms"], 245);
+        assert_eq!(value["warnings"][0], "sample warning");
+        assert_eq!(value["output_dir"], "dist");
+        assert_eq!(value["stages"][0]["stage"], 1);
+        assert_eq!(value["stages"][0]["name"], "discover_routes");
+        assert_eq!(value["stages"][0]["duration_ms"], 10);
+
+        let decoded: BuildReport =
+            serde_json::from_str(&json).expect("deserialize BuildReport from JSON");
+        assert_eq!(decoded, report);
     }
 }
