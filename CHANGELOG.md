@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-28
+
 ### Added
 
 - **docs**: publish `get-taxus-org/content/llms.txt` (served at `/llms.txt`), copy raw Markdown book sources into `docs/book/` during doc builds, and add the "Driving Taxus with an Agent" chapter (`docs/src/agents.md`) (#118)
