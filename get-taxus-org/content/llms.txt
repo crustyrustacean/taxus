@@ -1,0 +1,52 @@
+# Taxus
+
+> Taxus is a static site generator built in Rust — Markdown with TOML frontmatter, Tera HTML templates, SCSS, optional TypeScript assets, and WebAssembly (Yew) islands for interactivity. Every site is configured by a single `site.toml` file and compiles into a plain static directory (`dist/`).
+
+## Key Commands
+
+- `taxus init [PATH]` — Scaffold a new site (writes `AGENTS.md` by default; pass `--no-agents`, `--no-islands`, or `--typescript` to customize)
+- `taxus check [--links | --links=all] [--output json]` — Validate `site.toml`, frontmatter, routes, shortcodes, templates, and links without writing `dist/`
+- `taxus build [--report json] [--report-file <PATH>] [--dry-run] [--include-drafts]` — Build the site to `dist/` and optionally emit a structured JSON build report
+- `taxus serve` — Run the local development server with file watching and WebSocket live reload
+- `taxus routes` — List all routes derived from `content/` without building
+- `taxus clean` — Remove generated files from the output directory
+
+## Start Here
+
+- [Driving Taxus with an Agent](https://crustyrustacean.github.io/taxus/agents.md): End-to-end agent workflow — `AGENTS.md` scaffold, edit → `taxus check` → `taxus build` loop, JSON schemas, `taxus serve`, and extension points
+- [Introduction](https://crustyrustacean.github.io/taxus/introduction.md): Overview of Taxus, core design goals, and what a Taxus site contains
+- [Getting Started](https://crustyrustacean.github.io/taxus/getting-started.md): Installing `taxus`, initializing a site, and running your first build and preview
+- [CLI Reference](https://crustyrustacean.github.io/taxus/cli.md): All six subcommands, flags, 15-stage build pipeline, and `taxus build --report json` schema
+- [Site Validation (`taxus check`)](https://crustyrustacean.github.io/taxus/check.md): Read-only validation, membership-based link checking, finding codes, exit codes, and `--output json` schema
+- [Development Server](https://crustyrustacean.github.io/taxus/serve.md): Local preview server, watched directories, live reload, and draft serving
+
+## Authoring & Features
+
+- [Configuration](https://crustyrustacean.github.io/taxus/configuration.md): Complete `site.toml` reference for `[site]`, `[build]`, `[feeds]`, `[images]`, `[search]`, `[islands]`, and `[typescript]`
+- [Content Model](https://crustyrustacean.github.io/taxus/content-model.md): How `content/` maps to sections, pages, taxonomies, pagination, and derived outputs
+- [Content](https://crustyrustacean.github.io/taxus/content.md): Markdown authoring, TOML frontmatter fields, internal `@/` links, co-located assets, and drafts
+- [Templates](https://crustyrustacean.github.io/taxus/templates.md): Tera template hierarchy, context variables, built-in filters/functions, and pagination
+- [Shortcodes](https://crustyrustacean.github.io/taxus/shortcodes.md): Built-in shortcodes (`image`, `youtube`, `island`), custom Tera shortcodes under `shortcodes/`, and code-block immunity
+- [Islands Architecture](https://crustyrustacean.github.io/taxus/islands.md): Embedding and hydrating interactive Yew/WASM components in static pages
+- [Search](https://crustyrustacean.github.io/taxus/search.md): Client-side TF-IDF full-text search index and `SearchBox` island configuration
+- [Images](https://crustyrustacean.github.io/taxus/images.md): Responsive hero image variants, WebP conversion, and `<picture>` generation
+- [Styling](https://crustyrustacean.github.io/taxus/styling.md): SCSS compilation from `styles/` and syntax highlighting theme partials
+- [Syntax Highlighting](https://crustyrustacean.github.io/taxus/syntax-highlighting.md): Tree-sitter code block highlighting, supported languages, and styling hooks
+- [TypeScript Assets](https://crustyrustacean.github.io/taxus/typescript.md): Compiling `scripts/*.ts` into browser-native ES modules during `taxus build`
+- [Deployment](https://crustyrustacean.github.io/taxus/deployment.md): Static output structure and deploying `dist/` to Cloudflare Pages, GitHub Pages, Netlify, and other hosts
+
+## Theory & Architecture
+
+- [Theory Overview](https://crustyrustacean.github.io/taxus/theory/overview.md): Taxus as a website compiler — parse, analyse, and emit phases
+- [The Site Tree](https://crustyrustacean.github.io/taxus/theory/site-tree.md): Immutable tree data model, section/page nodes, and direct-child listing semantics
+- [Identity](https://crustyrustacean.github.io/taxus/theory/identity.md): Source paths, slugs, routes, and permalinks — which is the source of truth
+- [Derivations](https://crustyrustacean.github.io/taxus/theory/derivations.md): Pure functions from the Site Tree and config to listings, feeds, sitemaps, and taxonomies
+- [Worked Example](https://crustyrustacean.github.io/taxus/theory/worked-example.md): Tracing a real blog post from `get-taxus-org/` through every build stage
+- [Glossary](https://crustyrustacean.github.io/taxus/theory/glossary.md): Canonical domain vocabulary and corresponding Rust types
+- [Decisions](https://crustyrustacean.github.io/taxus/theory/decisions.md): Architectural and design rationale with links to issues and PRs
+- [Architecture](https://crustyrustacean.github.io/taxus/architecture.md): Workspace crate map, module layout, and the 15-stage build pipeline
+
+## Optional
+
+- [Development](https://crustyrustacean.github.io/taxus/development.md): Contributing to Taxus itself — workspace setup, verification commands, and release workflow
+- [API Reference](https://crustyrustacean.github.io/taxus/api-reference.md): Public Rust API for `taxus-domain`, `taxus` (`taxus-ssg`), and `taxus-common`

@@ -214,6 +214,9 @@ fn test_init_agents_md_adapts_to_islands_variant() {
         .unwrap();
 
     let default_agents = std::fs::read_to_string(default_dir.path().join("AGENTS.md")).unwrap();
+    assert!(default_agents.contains("taxus check --links"));
+    assert!(default_agents.contains("--output json"));
+    assert!(default_agents.contains("--report json"));
     assert!(default_agents.contains("## Islands and search"));
     assert!(default_agents.contains("SearchBox"));
     assert!(default_agents.contains("`island` mounts a Yew component"));

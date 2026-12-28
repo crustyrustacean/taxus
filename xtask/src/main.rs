@@ -370,8 +370,43 @@ fn cmd_book(serve: bool) -> i32 {
         run(label, "mdbook", &["serve", "docs/"])
     } else {
         let label = "mdbook build";
-        run(label, "mdbook", &["build", "docs/"])
+        let rc = run(label, "mdbook", &["build", "docs/"]);
+        if rc != 0 {
+            return rc;
+        }
+        let root = workspace_root();
+        let src = root.join("docs/src");
+        let dest = root.join("docs/book");
+        match copy_markdown_sources(&src, &dest) {
+            Ok(count) => {
+                eprintln!("  Copied {count} raw Markdown doc files into docs/book/");
+                0
+            }
+            Err(err) => {
+                eprintln!("error: failed to copy raw Markdown sources: {err}");
+                1
+            }
+        }
     }
+}
+
+/// Recursively copy `*.md` files from `src_dir` into `dest_dir`, preserving
+/// relative paths so agents can fetch raw Markdown alongside the rendered book.
+fn copy_markdown_sources(src_dir: &Path, dest_dir: &Path) -> std::io::Result<usize> {
+    let mut copied = 0;
+    for entry in std::fs::read_dir(src_dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            copied += copy_markdown_sources(&path, &dest_dir.join(entry.file_name()))?;
+        } else if file_type.is_file() && path.extension().and_then(|e| e.to_str()) == Some("md") {
+            std::fs::create_dir_all(dest_dir)?;
+            std::fs::copy(&path, dest_dir.join(entry.file_name()))?;
+            copied += 1;
+        }
+    }
+    Ok(copied)
 }
 
 fn cmd_audit() -> i32 {
@@ -809,5 +844,76 @@ mod tests {
         assert!(bump_version("1.2", "patch").is_err());
         assert!(bump_version("1.2.x", "patch").is_err());
         assert!(bump_version("1.2.3", "huge").is_err());
+    }
+
+    #[test]
+    fn copy_markdown_sources_preserves_subdirs_and_skips_non_md() {
+        let base = std::env::temp_dir().join(format!("taxus-xtask-md-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let src = base.join("src");
+        let dest = base.join("book");
+        std::fs::create_dir_all(src.join("theory")).unwrap();
+        std::fs::write(src.join("agents.md"), "# Agents\n").unwrap();
+        std::fs::write(src.join("theory/site-tree.md"), "# Tree\n").unwrap();
+        std::fs::write(src.join("notes.txt"), "ignored\n").unwrap();
+
+        let copied = super::copy_markdown_sources(&src, &dest).unwrap();
+        assert_eq!(copied, 2);
+        assert_eq!(
+            std::fs::read_to_string(dest.join("agents.md")).unwrap(),
+            "# Agents\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dest.join("theory/site-tree.md")).unwrap(),
+            "# Tree\n"
+        );
+        assert!(!dest.join("notes.txt").exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn llms_txt_links_match_docs_src_and_summary() {
+        let root = super::workspace_root();
+        let llms_txt =
+            std::fs::read_to_string(root.join("get-taxus-org/content/llms.txt")).unwrap();
+        let summary = std::fs::read_to_string(root.join("docs/src/SUMMARY.md")).unwrap();
+
+        let prefix = "https://crustyrustacean.github.io/taxus/";
+        let mut linked_pages = std::collections::BTreeSet::new();
+        for line in llms_txt.lines() {
+            if let Some(start) = line.find(prefix) {
+                let rest = &line[start + prefix.len()..];
+                let end = rest.find(')').expect("markdown link must end with ')'");
+                let rel = &rest[..end];
+                assert!(
+                    rel.ends_with(".md"),
+                    "llms.txt doc link must point to raw .md: {rel}"
+                );
+                let doc_path = root.join("docs/src").join(rel);
+                assert!(
+                    doc_path.is_file(),
+                    "llms.txt links to missing doc file: {}",
+                    doc_path.display()
+                );
+                linked_pages.insert(rel.to_string());
+            }
+        }
+        assert!(
+            linked_pages.contains("agents.md"),
+            "llms.txt must link to agents.md"
+        );
+
+        for line in summary.lines() {
+            if let Some(start) = line.find("(./") {
+                let rest = &line[start + 3..];
+                let end = rest.find(')').expect("SUMMARY.md link must end with ')'");
+                let rel = &rest[..end];
+                assert!(
+                    linked_pages.contains(rel),
+                    "SUMMARY.md page missing from get-taxus-org/content/llms.txt: {rel}"
+                );
+            }
+        }
     }
 }

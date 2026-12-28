@@ -23,6 +23,7 @@
 - [CLI Reference](./cli.md)
 - [Site Validation (`taxus check`)](./check.md)
 - [Development Server](./serve.md)
+- [Driving Taxus with an Agent](./agents.md)
 - [Styling](./styling.md)
 - [Deployment](./deployment.md)
 - [Development](./development.md)
