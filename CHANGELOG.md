@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **build**: use `native-tls` (Windows SChannel) for `reqwest` on Windows targets in `taxus-cli` while keeping `rustls-tls` on Unix, fixing `aarch64-pc-windows-msvc` release cross-compilation under `cargo-xwin`
+
 ## [2.1.0] - 2026-12-28
 
 ### Added
