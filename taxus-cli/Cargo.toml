@@ -35,7 +35,6 @@ futures-util = "0.3"
 http-body-util = "0.1"
 jiff = { version = "1", features = ["serde"] }
 notify = "8.2"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = "1"
 taxus-ssg = { version = "2.1", path = "../taxus-generator" }
@@ -46,6 +45,15 @@ tower-http = { version = "0.7", features = ["fs", "set-header"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 webbrowser = "1.0"
+
+[target.'cfg(not(windows))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+
+[target.'cfg(windows)'.dependencies]
+# Use Windows SChannel instead of rustls/ring so cross-compiling
+# aarch64-pc-windows-msvc under cargo-xwin does not pass MSVC /imsvc flags
+# to clang when assembling ring's ARM64 .S sources.
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
 
 [dev-dependencies]
 tempfile = "3.27"
