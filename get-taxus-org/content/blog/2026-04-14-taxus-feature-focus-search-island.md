@@ -111,4 +111,4 @@ Search is available now in Taxus. Add the island to your templates, rebuild, and
 
 ---
 
-*This is part of the Feature Focus series, covering Taxus capabilities in depth. Previous entries: [Syntax Highlighting](/blog/2026-04-10-taxus-feature-focus-syntax-highlighting/) and [Hero Images](/blog/2026-04-11-taxus-feature-focus-hero-images/).*
+*This is part of the Feature Focus series, covering Taxus capabilities in depth. Previous entries: [Syntax Highlighting](/blog/taxus-feature-focus-syntax-highlighting/) and [Hero Images](/blog/taxus-feature-focus-hero-images/).*
