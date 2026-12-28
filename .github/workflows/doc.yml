@@ -40,6 +40,10 @@ jobs:
       - name: Build docs
         run: mdbook build docs/
 
+      - name: Copy raw Markdown sources for agents
+        run: |
+          (cd docs/src && find . -name '*.md' -exec cp --parents {} ../book/ \;)
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:

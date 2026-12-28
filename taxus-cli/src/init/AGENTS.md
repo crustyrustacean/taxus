@@ -13,8 +13,9 @@ A static site built with Taxus. Content is in markdown, templates are Tera, outp
 
 ## The loop
 1. Edit content or templates
-2. `taxus serve` for live preview (it watches files and rebuilds automatically), or `taxus build` to write dist/
-3. Check the output, iterate
+2. `taxus check --links` to validate frontmatter, shortcodes, templates, and internal links without touching dist/ (add `--output json` for structured findings)
+3. `taxus serve` for live preview (it watches files and rebuilds automatically), or `taxus build` to write dist/ (add `--report json` for a machine-readable build report)
+4. Fix any reported errors and iterate
 
 ## Rules
 - Shortcodes: `image` and `youtube` render in the content{{ island_shortcode_rule }}. An unknown name fails the build

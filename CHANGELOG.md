@@ -9,13 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **docs**: publish `get-taxus-org/content/llms.txt` (served at `/llms.txt`), copy raw Markdown book sources into `docs/book/` during doc builds, and add the "Driving Taxus with an Agent" chapter (`docs/src/agents.md`) (#118)
 - **check**: add `taxus check` subcommand (and `taxus::check::check_site` library API) to validate frontmatter, routes, shortcodes, templates, and membership-based internal/external links (`--links`, `--links=all`, `--output json`) without writing to the output directory (#116)
 - **build**: add `--report json` and `--report-file <PATH>` to `taxus build` for machine-readable build reports with per-stage timings, counts, warnings, and serde round-trip support on `BuildReport` (#117)
 - **init**: add `--no-agents` flag to `taxus init` to opt out of scaffolding `AGENTS.md` (#115)
 
 ### Changed
 
-- **init**: adapt scaffolded `AGENTS.md` to `--no-islands` (omitting islands and search guidance) and `--typescript` (documenting `scripts/` and `tsconfig.json`) (#115)
+- **init**: adapt scaffolded `AGENTS.md` to `--no-islands` (omitting islands and search guidance) and `--typescript` (documenting `scripts/` and `tsconfig.json`), and include `taxus check --links` and `taxus build --report json` in its workflow loop (#115, #118)
 
 ## [2.0.4] - 2026-12-21
 
