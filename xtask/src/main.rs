@@ -453,10 +453,14 @@ fn cmd_clean() -> i32 {
     cargo("clean", &[])
 }
 
-/// Run the full CI pipeline locally (fmt, lint, test, WASM check).
-/// Build the product site with the debug binary into `target/ci-site`,
-/// the same `taxus build` the deploy workflow runs, so a change that
-/// breaks it fails in CI rather than on the deploy.
+/// Build the product site into `target/ci-site`.
+///
+/// Runs the same build as the `test` job in `.github/workflows/ci.yml`,
+/// so a change that breaks the product site fails locally rather than
+/// in CI or on the deploy. The package is `taxus-cli` (it has shipped the
+/// `taxus` binary since the v1.4.5 package split), and the `typescript`
+/// feature is required: `get-taxus-org` sets `[typescript] enabled = true`,
+/// which a compiler-free binary rejects.
 fn cmd_build_site() -> i32 {
     let output = workspace_root().join("target").join("ci-site");
     let output = output.to_string_lossy().into_owned();
@@ -466,7 +470,10 @@ fn cmd_build_site() -> i32 {
         &[
             "run",
             "-p",
-            "taxus",
+            "taxus-cli",
+            // Required by get-taxus-org/site.toml ([typescript] enabled).
+            "--features",
+            "typescript",
             "--",
             "build",
             "--dir",

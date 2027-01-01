@@ -1,4 +1,4 @@
-// common/src/components/search_box.rs
+// taxus-common/src/components/search_box.rs
 
 // dependencies
 use crate::hooks::custom_hooks::use_click_outside;

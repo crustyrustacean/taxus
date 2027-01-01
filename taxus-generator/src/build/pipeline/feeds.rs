@@ -1,4 +1,4 @@
-// taxus-generator/src/build/pipeline/generate_feeds.rs
+// taxus-generator/src/build/pipeline/feeds.rs
 
 //! Stage 11 (analyse, emit): RSS and Atom feeds.
 //!

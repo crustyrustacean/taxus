@@ -1,4 +1,4 @@
-// generator/src/telemetry.rs
+// taxus-cli/src/telemetry.rs
 
 //! Telemetry initialization for the generator (no build phase).
 //!

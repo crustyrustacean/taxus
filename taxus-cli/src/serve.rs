@@ -1,4 +1,4 @@
-// taxus-generator/src/serve.rs
+// taxus-cli/src/serve.rs
 
 //! Development server with hot-reload support (no build phase).
 //!

@@ -1,4 +1,4 @@
-// taxus-generator/src/highlighting/language.rs
+// taxus-generator/src/highlighting/languages.rs
 
 //! The registry of tree-sitter grammars and their highlight queries (emit phase).
 

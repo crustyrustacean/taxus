@@ -1,4 +1,4 @@
-// generator/src/init/init.rs
+// taxus-cli/src/init.rs
 
 //! Site initialization: `taxus init` (no build phase).
 //!

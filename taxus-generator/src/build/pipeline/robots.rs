@@ -1,4 +1,4 @@
-// generator/src/build/pipeline/robots.rs
+// taxus-generator/src/build/pipeline/robots.rs
 
 //! Stage 7 (emit): a default `robots.txt`, unless `static/robots.txt` exists.
 

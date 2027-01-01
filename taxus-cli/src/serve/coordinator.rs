@@ -1,4 +1,4 @@
-// taxus-generator/src/serve/coordinator.rs
+// taxus-cli/src/serve/coordinator.rs
 
 //! Serialises and coalesces site rebuilds for the dev server.
 //!

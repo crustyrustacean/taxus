@@ -144,7 +144,10 @@ pollute the term space).
 **[14/15] Writing WASM client** (emit). Reads nothing from the site.
 Writes the embedded `client.js` and `client_bg.wasm` to `dist/wasm/` —
 skipped when `[build] islands = false` (what `taxus init --no-islands`
-writes; a plain Tera/Markdown site ships no hydration code).
+writes; a plain Tera/Markdown site ships no hydration code). The client
+comes from the `embedded-wasm` feature, which the `taxus` binary enables;
+a build without it and `islands = true` fails here (see
+[Feature flags](#feature-flags)).
 
 **[15/15] Writing output** (emit). Writes every `RenderedPage` to its
 output file, then the taxonomy pages, then the feeds, then one redirect
@@ -218,6 +221,24 @@ islands are plain HTML. See [Islands Architecture](./islands.md).
 | `lang-html` | on | HTML syntax highlighting via tree-sitter, with JS/CSS injections |
 | `webp-lossy` | on | Lossy WebP hero variants via libwebp; without it WebP is lossless and `images.quality` is ignored for WebP |
 
-Islands are not a feature flag. The WASM client is always compiled and
-embedded; `taxus init --no-islands` only leaves the hydration script out
-of the scaffolded `base.html`.
+The table lists the flags of the `taxus-ssg` library. Two more exist
+and are opt-in there:
+
+| Feature | Default in `taxus-ssg` | Default in `taxus-cli` | Effect |
+|---------|------------------------|------------------------|--------|
+| `embedded-wasm` | off | on | Compile `taxus-client` to WASM at build time and embed it, so stage 14 can write `dist/wasm/` |
+| `typescript` | off | off | Bundle the native TypeScript compiler for the build target, so `[typescript] enabled = true` needs no external `tsc` |
+
+Islands themselves are not a feature flag: `island()` renders, and the
+mount points are always server-rendered HTML. What the two switches
+control is the hydration client that makes those mount points
+interactive in the browser:
+
+- **`[build] islands`** in `site.toml` is the per-site choice. `false`
+  (what `taxus init --no-islands` writes) skips stage 14 and leaves the
+  hydration script out of the scaffolded `base.html`. Default `true`.
+- **`embedded-wasm`** is the build-time choice. A library consumer on
+  default features gets no client, and a site with `islands = true`
+  then fails the build with an error naming both fixes: set `islands =
+  false`, or rebuild with `--features embedded-wasm`. The `taxus` binary
+  always carries the client.

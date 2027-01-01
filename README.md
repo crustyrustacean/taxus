@@ -26,6 +26,7 @@ every listing, feed and index from that tree, and writes the result. The
 - **Hero images**: responsive variants, WebP conversion, `<picture>` markup
 - **Internal links**: `@/path.md` links checked at build time
 - **Sitemap, robots.txt, 404 page, alias redirects**
+- **Agent-ready scaffolds**: every `taxus init` includes an `AGENTS.md` describing site layout, build loop, shortcode/frontmatter rules, and common gotchas
 
 ## Installation
 
@@ -146,15 +147,25 @@ build, test, lint, doc, and release workflows — see
 
 ## Feature Flags
 
-| Feature | Default | Description |
-|---------|---------|-------------|
-| `lang-rust` | on | Rust syntax highlighting via tree-sitter |
-| `lang-javascript` | on | JavaScript syntax highlighting (aliases `js`, `mjs`, `cjs`) |
-| `lang-css` | on | CSS syntax highlighting |
-| `lang-html` | on | HTML syntax highlighting, with script/style/style-attribute injections |
-| `webp-lossy` | on | Lossy WebP hero image variants via libwebp; without it WebP output is lossless and `images.quality` is ignored for WebP |
+Cargo features of the `taxus` binary. "Library" is the default for the
+`taxus-ssg` crate when you depend on it directly.
 
-Islands (Yew SSR + WASM hydration) are always compiled in. No feature flag is required; `taxus init --no-islands` only leaves the hydration script out of the scaffold.
+| Feature | Binary | Library | Description |
+|---------|--------|---------|-------------|
+| `lang-rust` | on | on | Rust syntax highlighting via tree-sitter |
+| `lang-javascript` | on | on | JavaScript syntax highlighting (aliases `js`, `mjs`, `cjs`) |
+| `lang-css` | on | on | CSS syntax highlighting |
+| `lang-html` | on | on | HTML syntax highlighting, with script/style/style-attribute injections |
+| `webp-lossy` | on | on | Lossy WebP hero image variants via libwebp; without it WebP output is lossless and `images.quality` is ignored for WebP |
+| `embedded-wasm` | on | off | Compile the WASM hydration client and embed it in the binary, so builds can write `dist/wasm/` |
+| `typescript` | off | off | Bundle the native TypeScript compiler, so `[typescript] enabled = true` needs no external `tsc` |
+
+Islands (Yew SSR + WASM hydration) ship with the `taxus` binary: no feature
+flag is required, and `taxus init --no-islands` only leaves the hydration
+script out of the scaffold. As a library, `taxus-ssg` leaves the client out
+by default. Enable `embedded-wasm` to embed it; without it, a site whose
+`[build] islands` is `true` (the default) fails the build with an error
+naming that fix.
 
 ## Hero Images
 
@@ -183,6 +194,7 @@ Lossy WebP is encoded with libwebp via the `webp-lossy` cargo feature, which is 
 
 ```
 my-site/
+├── AGENTS.md      # Instructions for AI coding agents
 ├── site.toml      # Site configuration
 ├── content/       # Markdown pages
 ├── templates/     # Tera HTML templates
@@ -213,6 +225,7 @@ Comprehensive documentation is available in the `docs/` directory:
 - [Architecture](docs/src/architecture.md)
 - [Content Model](docs/src/content-model.md)
 - [Configuration](docs/src/configuration.md)
+- [TypeScript Assets](docs/src/typescript.md)
 - [Content](docs/src/content.md)
 - [Shortcodes](docs/src/shortcodes.md)
 - [Images](docs/src/images.md)

@@ -1,4 +1,4 @@
-// common/src/components/counter.rs
+// taxus-common/src/components/counter.rs
 
 // dependencies
 use serde::{Deserialize, Serialize};

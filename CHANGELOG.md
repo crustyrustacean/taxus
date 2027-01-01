@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **xtask**: `cargo xtask ci` builds `get-taxus-org` with `cargo run -p taxus-cli --features typescript`. It passed `-p taxus`, a package that has not existed since the v1.4.5 package split, so the final step always failed; the `typescript` feature is required because the site sets `[typescript] enabled = true`
+- **docs**: pipeline stage numbers in the rustdoc headers match the build log again: `build/pipeline/taxonomy.rs` is stage 9 (was labelled 10) and `build/pipeline/not_found.rs` is stage 8 (was labelled 9)
+- **docs**: the README and Architecture feature-flag sections list `embedded-wasm` and `typescript` and state their defaults for the binary and for `taxus-ssg` separately. Both said islands were "always compiled in" with "no feature flag", which is true of the `taxus` binary only: as a library the hydration client is opt-in, and a site with `[build] islands = true` fails the build without it
+- **docs**: correct 21 stale line-1 file-path comments left behind by the package split and earlier moves (`taxus-cli`, `taxus-common`, `taxus-generator`)
+- **docs**: the `[resolver]` comment in `.cargo/config.toml` no longer hard-codes an MSRV of 1.89 (the declared `rust-version` has been 1.90 since 2026-09-25) and points at `[workspace.package]` instead
+- **security**: update `tests/downstream-consumer/Cargo.lock` (`serde_json` 1.0.157, `serde`/`serde_core`/`serde_derive` 1.0.230, `pin-project-lite` 0.2.19) to match the workspace lockfile updated in v2.0.4
+
 ## [2.1.1] - 2026-12-28
 
 ### Fixed

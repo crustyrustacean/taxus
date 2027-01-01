@@ -1,4 +1,4 @@
-// generator/src/build/pipeline/sitemap.rs
+// taxus-generator/src/build/pipeline/sitemap.rs
 
 //! Stage 10 (analyse, emit): `sitemap.xml`.
 //!

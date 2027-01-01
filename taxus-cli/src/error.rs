@@ -1,4 +1,4 @@
-// src/generator/bin/taxus/error.rs
+// taxus-cli/src/error.rs
 
 use std::path::PathBuf;
 use taxus::error::{ConfigError, GeneratorError, TemplateError};

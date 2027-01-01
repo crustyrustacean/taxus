@@ -1,4 +1,4 @@
-// generator/src/init/scaffold.rs
+// taxus-cli/src/init/scaffold.rs
 //
 //! Site scaffolding: writes the files named in the [manifest].
 //!

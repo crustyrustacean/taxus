@@ -1,4 +1,4 @@
-// generator/src/bin/taxus/commands.rs
+// taxus-cli/src/commands.rs
 
 use std::io::{self, BufRead, Write};
 use std::net::{IpAddr, SocketAddr};

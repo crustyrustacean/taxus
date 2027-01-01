@@ -1,4 +1,4 @@
-// generator/src/bin/taxus/main.rs
+// taxus-cli/src/main.rs
 
 //! Taxus - A static site generator with Tera and Yew.
 //!

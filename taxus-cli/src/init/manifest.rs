@@ -1,4 +1,4 @@
-// generator/src/init/manifest.rs
+// taxus-cli/src/init/manifest.rs
 //
 //! The scaffold manifest: the single list of what `taxus init` creates.
 //!

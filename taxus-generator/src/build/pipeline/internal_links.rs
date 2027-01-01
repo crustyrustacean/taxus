@@ -1,4 +1,4 @@
-// generator/src/build/pipeline/internal_links.rs
+// taxus-generator/src/build/pipeline/internal_links.rs
 
 //! Stage 3 (emit): resolve `@/path.md` links to URL paths.
 //!

@@ -1,4 +1,4 @@
-// common/src/components/components.rs
+// taxus-common/src/components.rs
 
 //! The island components: [`counter::Counter`] and [`search_box::SearchBox`].
 

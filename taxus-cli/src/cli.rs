@@ -1,4 +1,4 @@
-// generator/src/bin/taxus/cli.rs
+// taxus-cli/src/cli.rs
 //
 //! The taxus command-line interface.
 //!

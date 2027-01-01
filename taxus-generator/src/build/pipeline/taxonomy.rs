@@ -1,6 +1,6 @@
 // taxus-generator/src/build/pipeline/taxonomy.rs
 
-//! Stage 10 (analyse, emit): tag, category and series pages.
+//! Stage 9 (analyse, emit): tag, category and series pages.
 //!
 //! The grouping is a derivation, `taxus_domain::derivation::group_by_terms`,
 //! called once per kind to fill a [`TaxonomyMap`]; the term and list pages

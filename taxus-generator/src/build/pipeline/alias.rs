@@ -1,4 +1,4 @@
-// taxus-generator/src/pipeline/alias.rs
+// taxus-generator/src/build/pipeline/alias.rs
 
 //! Stage 15 (emit): redirect pages for the `aliases` frontmatter field.
 //!
