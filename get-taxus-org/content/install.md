@@ -12,8 +12,8 @@ ARM64 and x86-64.
 
 {{% box(class="install-hint") %}}
 The installers place `taxus` in `~/.cargo/bin` — the same directory as
-`cargo` — so it is on your `PATH` if Rust is installed. Building from
-source needs nothing but the script.
+`cargo` — so it is on your `PATH` if Rust is installed. Installing a
+prebuilt binary needs nothing but the script.
 {{% /box %}}
 
 **macOS / Linux** (shell):

@@ -19,6 +19,8 @@ Taxus stands on the following pillars:
 
 - **Appearance is yours to determine** — flexible SCSS compilation with [grass](https://github.com/connorskees/grass). [Learn more →](/appearance/)
 
+- **Built for agents...and people** — every scaffold includes an `AGENTS.md` describing the site layout, build loop, and rules. Combine that with a clear Site Tree model, build-time link and shortcode checks, `taxus routes`, and `--dry-run` builds for a predictable workflow coding agents and humans share.
+
 - **Interactivity is simple, performant, or both** — type-checked browser modules with TypeScript, or WebAssembly via the "islands" architecture with [Yew](https://yew.rs) components. [Learn more →](/interactivity/)
 
 ## Documentation
@@ -27,10 +29,12 @@ Comprehensive documentation is available at [crustyrustacean.github.io/taxus](ht
 
 - [Introduction](https://crustyrustacean.github.io/taxus/introduction.html)
 - [Getting Started](https://crustyrustacean.github.io/taxus/getting-started.html)
+- [Theory](https://crustyrustacean.github.io/taxus/theory/overview.html)
 - [Architecture](https://crustyrustacean.github.io/taxus/architecture.html)
 - [Configuration](https://crustyrustacean.github.io/taxus/configuration.html)
 - [Content](https://crustyrustacean.github.io/taxus/content.html)
 - [Templates](https://crustyrustacean.github.io/taxus/templates.html)
+- [TypeScript Assets](https://crustyrustacean.github.io/taxus/typescript.html)
 - [Islands Architecture](https://crustyrustacean.github.io/taxus/islands.html)
 - [CLI Reference](https://crustyrustacean.github.io/taxus/cli.html)
 
@@ -40,4 +44,4 @@ Taxus stands on several foundational crates from the Rust ecosystem, including [
 
 ## License
 
-The project is MIT licensed. Take it, modify it, use it as you see fit and need.
+Taxus is dual-licensed under the [MIT](https://github.com/crustyrustacean/taxus/blob/trunk/LICENSE-MIT) and [Apache-2.0](https://github.com/crustyrustacean/taxus/blob/trunk/LICENSE-APACHE) licenses. Choose whichever works best for your project.

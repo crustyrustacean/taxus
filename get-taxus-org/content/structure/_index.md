@@ -30,6 +30,12 @@ Create reusable template components in `templates/partials/`. Reference them wit
 
 The full Tera syntax is available—inheritance with `{% extends %}` and `{% block %}`, loops, conditionals, filters, and functions. Build templates as you see fit.
 
+### Site Tree, Taxonomies & Feeds
+
+Taxus parses `content/` into a Site Tree in memory and derives every URL, section listing, taxonomy page (`tags`, `categories`, `series`), pagination slice, RSS/Atom feed, and `sitemap.xml` from it. Run `taxus routes` at any time to inspect the full route list, and `taxus build --dry-run` to validate without writing output.
+
+New sites also include an `AGENTS.md` describing the layout, build loop, and rules so coding agents can work safely alongside you.
+
 ### Documentation
 
 For complete template reference, see the [Templates documentation](https://crustyrustacean.github.io/taxus/templates.html).

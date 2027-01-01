@@ -716,25 +716,80 @@ footer p + p {
 }
 
 /* ── TypeScript copy buttons ── */
-pre {
+.code-block {
   position: relative;
+  margin-block: 1rem;
+}
+
+.code-block > pre {
+  margin-block: 0;
+  padding-block-start: 2.5rem;
 }
 
 .copy-code {
   position: absolute;
   inset-block-start: 0.5rem;
   inset-inline-end: 0.5rem;
+  z-index: 1;
   border: 1px solid var(--border);
   border-radius: 0.25rem;
-  padding: 0.25rem 0.5rem;
+  padding: 0.2rem 0.55rem;
   background: var(--bg);
   color: var(--text-muted);
   cursor: pointer;
-  font: inherit;
-  font-size: 0.8rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.4;
 }
 
 .copy-code:hover {
   color: var(--accent);
   border-color: var(--accent);
+}
+
+/* ── Showcase / Sites page ── */
+.site-showcase {
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  margin-block-start: 0.5rem;
+}
+
+.site-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  overflow: hidden;
+  transition: border-color 150ms ease;
+}
+
+.site-card:hover {
+  border-color: var(--accent);
+}
+
+.site-card img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-bottom: 1px solid var(--border);
+}
+
+.site-card figcaption {
+  padding: 1rem 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.site-card-title {
+  font-family: var(--font-mono);
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.site-card-desc {
+  color: var(--text-muted);
+  font-size: 0.92rem;
+  line-height: 1.5;
+  margin: 0;
 }

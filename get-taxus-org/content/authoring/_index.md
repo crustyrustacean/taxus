@@ -44,7 +44,14 @@ Reference other pages by content path with build-time validation. The `@/` prefi
 See the [other page](@/path/to/page.md) for details.
 ```
 
+### Shortcodes & Syntax Highlighting
+
+Embed rich content with built-in shortcodes (`image`, `youtube`, and `island`) or define your own macros in `shortcodes/*.html`. Unknown shortcode names fail the build so mistakes never slip through silently.
+
+Fenced code blocks are highlighted at build time with tree-sitter — Rust, JavaScript, CSS, and HTML are built in, including embedded `<script>` and `<style>` blocks inside HTML.
+
 ### References
 
 - [pulldown-cmark guide](https://pulldown-cmark.github.io/pulldown-cmark/)
 - [Content documentation](https://crustyrustacean.github.io/taxus/content.html)
+- [Syntax Highlighting documentation](https://crustyrustacean.github.io/taxus/syntax-highlighting.html)

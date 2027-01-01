@@ -33,6 +33,7 @@ This creates the following structure:
 
 ```
 my-site/
+├── AGENTS.md               # Instructions for AI coding agents
 ├── site.toml               # Site configuration
 ├── content/
 │   └── _index.md           # Home page

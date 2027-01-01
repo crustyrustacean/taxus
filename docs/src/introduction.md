@@ -32,6 +32,7 @@ The key insight: pages are immediately visible with no JavaScript required. Inte
 - **Full-Text Search**: TF-IDF search index searched client-side by the WASM client
 - **Development Server**: Hot-reloading local server with WebSocket live reload
 - **CLI Interface**: `build`, `clean`, `init`, `routes`, and `serve` subcommands
+- **Agent-ready scaffolds**: `taxus init` generates an `AGENTS.md` with site layout, build loop, rules, and common gotchas for coding agents
 
 ## Who is this for?
 
@@ -42,6 +43,7 @@ Taxus is ideal for:
 - **Frontend developers** who want typed browser behavior without adopting a JavaScript build toolchain
 - **SEO-conscious developers** who need pre-rendered content with no JavaScript dependency for initial render
 - **Component lovers** who prefer the Yew component model for interactive UI pieces
+- **Developers working with coding agents** who want a clear, structured contract (`AGENTS.md`, `taxus routes`, `--dry-run`, strict build-time checks) instead of guesswork
 
 ## Documentation Overview
 

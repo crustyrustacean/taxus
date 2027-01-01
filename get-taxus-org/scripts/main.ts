@@ -1,9 +1,18 @@
 function addCopyButtons(): void {
   for (const code of document.querySelectorAll<HTMLElement>("pre > code")) {
     const block = code.parentElement;
-    if (!block || block.querySelector(".copy-code")) {
+    if (!block || !block.parentElement) {
       continue;
     }
+
+    if (block.parentElement.classList.contains("code-block")) {
+      continue;
+    }
+
+    const wrapper = document.createElement("div");
+    wrapper.className = "code-block";
+    block.parentElement.insertBefore(wrapper, block);
+    wrapper.append(block);
 
     const button = document.createElement("button");
     button.className = "copy-code";
@@ -20,7 +29,7 @@ function addCopyButtons(): void {
         button.textContent = "Copy unavailable";
       }
     });
-    block.append(button);
+    wrapper.append(button);
   }
 }
 
